@@ -1,3 +1,4 @@
+import { I18nProvider } from "~/i18n/I18nProvider";
 import lab from "../../../../homecluster.config.json" with { type: "json" };
 import {
   Children,
@@ -330,7 +331,9 @@ export function ClerkProvider({ children }: ClerkProviderProps) {
   return (
     <>
       {children}
-      <AccountDialog />
+      <I18nProvider>
+        <AccountDialog />
+      </I18nProvider>
     </>
   );
 }

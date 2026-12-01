@@ -100,7 +100,7 @@ try {
         name: lab.packageName,
         productName: lab.name,
         author: "HomeCluster",
-        version: desktopPackage.version + "-sessions.2",
+        version: desktopPackage.version + "-sessions.3",
         description: lab.name,
         t3codeCommitHash: NodeChildProcess.execFileSync("git", ["rev-parse", "--short", "HEAD"], {
           cwd: root,
