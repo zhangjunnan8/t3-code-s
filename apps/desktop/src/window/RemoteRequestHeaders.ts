@@ -8,6 +8,7 @@ const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "w
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
   readonly selfhostAuthOrigin?: string | undefined;
+  readonly selfhostRelayOrigin?: string | undefined;
   readonly mainWebContentsId: number;
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
@@ -71,7 +72,12 @@ function hasExactDesktopOriginHeader(
 }
 
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
-  if (url.protocol === "https:" && url.origin === policy.selfhostAuthOrigin) return true;
+  if (
+    url.protocol === "https:" &&
+    (url.origin === policy.selfhostAuthOrigin || url.origin === policy.selfhostRelayOrigin)
+  ) {
+    return true;
+  }
   const hostname = normalizeHostname(url.hostname);
   if (
     policy.clerkFrontendApiHostname !== undefined &&

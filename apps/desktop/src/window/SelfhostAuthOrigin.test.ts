@@ -6,6 +6,7 @@ const policy = {
   mainWebContentsId: 42,
   isDevelopment: false,
   selfhostAuthOrigin: "https://auth.example.invalid",
+  selfhostRelayOrigin: "https://relay.example.invalid",
 };
 const details = {
   webContentsId: 42,
@@ -13,11 +14,14 @@ const details = {
   requestHeaders: { Origin: policy.desktopOrigin, "Sec-Fetch-Site": "cross-site" },
 };
 describe("isolated desktop authentication origin", () => {
-  it("preserves Origin and fetch metadata for the exact HTTPS auth origin", () => {
+  it.each([
+    "https://auth.example.invalid/api/auth/get-session",
+    "https://relay.example.invalid/v1/environments",
+  ])("preserves Origin and fetch metadata for the configured service at %s", (url) => {
     assert.isUndefined(
       stripDesktopOriginHeaders(policy, {
         ...details,
-        url: "https://auth.example.invalid/api/auth/get-session",
+        url,
       }),
     );
   });
@@ -25,6 +29,9 @@ describe("isolated desktop authentication origin", () => {
     "http://auth.example.invalid/api/auth/get-session",
     "https://auth.example.invalid:8443/api/auth/get-session",
     "https://auth.example.invalid.evil.test/api/auth/get-session",
+    "http://relay.example.invalid/v1/environments",
+    "https://relay.example.invalid:8443/v1/environments",
+    "https://relay.example.invalid.evil.test/v1/environments",
     "https://host.example.invalid/api/auth/bootstrap",
   ])("retains the original policy outside auth origin: %s", (url) => {
     assert.deepEqual(stripDesktopOriginHeaders(policy, { ...details, url }), {});
