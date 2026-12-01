@@ -1,3 +1,4 @@
+import { prepareAcpNativeDeletion } from "./nativeDeletion.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 
 import {
@@ -917,6 +918,12 @@ export type AcpSubagentTranscriptEntry = (
 };
 
 export interface AcpAdapterV2Options {
+  /** Some CLIs only implement deletion on their command line. The ACP list verifies the result. */
+  readonly deleteCliSession?: (
+    id: string,
+    cwd: string,
+  ) => Effect.Effect<void, Error | string, ChildProcessSpawner.ChildProcessSpawner>;
+
   readonly instanceId: ProviderInstanceId;
   readonly flavor: AcpAdapterV2Flavor;
   readonly selfInvocation: SelfInvocation;
@@ -2624,6 +2631,44 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     }),
     planSelectionTransition: Effect.fn("AcpAdapter.planSelectionTransition")(function (input) {
       return Effect.succeed(acpSelectionTransition(input));
+    }),
+    nativeThreadDeletion: Effect.fn("AcpAdapter.prepareNativeThreadDeletion")(function* ({
+      nativeId,
+      cwd,
+      runtimePolicy,
+    }) {
+      const runtime = yield* flavor
+        .makeRuntime({
+          cwd,
+          runtimePolicy,
+          mcpServers: [],
+          clientCapabilities: {},
+          clientInfo: { name: "t3-code", version: "0.0.0" },
+          protocolLogging: { logIncoming: false, logOutgoing: false, logger: () => Effect.void },
+          onTermination: () => Effect.void,
+        })
+        .pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+          Effect.provideService(AgentScope, agentScope),
+        );
+      const caps = (yield* runtime.initialize()).agentCapabilities?.sessionCapabilities;
+      const cliDelete = options.deleteCliSession;
+      return yield* prepareAcpNativeDeletion(driver, nativeId, caps, {
+        list: (cursor) => runtime.listSessions(cursor),
+        remove: (id) => runtime.deleteSession(id).pipe(Effect.asVoid),
+        ...(cliDelete
+          ? {
+              cliRemove: (id: string) =>
+                cliDelete(id, cwd).pipe(
+                  Effect.provideService(
+                    ChildProcessSpawner.ChildProcessSpawner,
+                    childProcessSpawner,
+                  ),
+                ),
+            }
+          : {}),
+      });
     }),
     openSession: Effect.fn("AcpAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {

@@ -13290,7 +13290,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
   "dcbd692ae51925b4": "Refresh Codex history",
   "624763595357ef73": "Delete from T3",
-  "2984ec2bead2c1a9": "Permanently delete…",
+  "31f8802b65952677": "Ta bort från T3 och CLI…",
   "9d21d5c7eed1df22": "Host unlinked. Tunnel cleanup is pending.",
   "9f586bc4bb9abf59": "Host unlinked.",
   "01420d0721033386": "Linked hosts",
@@ -13314,11 +13314,11 @@
   "865f09784dd41fef": "Codex history refresh",
   "7e44226adc13e713": "Added {added} turns. Moved {moved} threads. Skipped {skipped}. Folder conflicts {conflicts}. Errors {failed}.",
   "6984cc19c3bb2792": "Refreshing Codex history…",
-  "90cb4b55a7363d72": "The T3 thread was kept. Codex removed {removed} of {total} sessions.",
+  "46a8c70d98932f87": "T3 behöll tråden. {removed} av {total} kopplade CLI-sessioner togs bort.",
   "395e57ba76427685": "Thread removed. T3 history cleanup is pending.",
   "b3010aafabbaf5e9": "Thread permanently deleted",
   "b5aca9316aa302f1": "Permanently delete this thread?",
-  "04df75db04d3a897": "Deletes this conversation, its side chats, and their bound Codex sessions on this machine. Project files and independent forks are kept.",
+  "fcb0270a9dfa854b": "Tar permanent bort tråden, dess sidokonversationer och deras ursprungliga sessioner i respektive CLI. Projektfiler och självständiga förgreningar behålls.",
   "a0b344ef251da93e": "Type the thread title to confirm",
   "37df43c9295d17d8": "Permanently delete"
 }

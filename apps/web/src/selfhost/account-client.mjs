@@ -15,22 +15,44 @@ export function createAccountClient({
     for (const listener of listeners) listener();
   };
   async function api(path, { body, form = false } = {}) {
-    const response = await fetcher(issuer + path, {
-      method: body ? "POST" : "GET",
-      credentials: "include",
-      redirect: "error",
-      headers: body
-        ? { "content-type": form ? "application/x-www-form-urlencoded" : "application/json" }
-        : {},
-      body: body ? (form ? new URLSearchParams(body).toString() : JSON.stringify(body)) : undefined,
-      signal: AbortSignal.timeout(30000),
+    let response;
+    try {
+      response = await fetcher(issuer + path, {
+        method: body ? "POST" : "GET",
+        credentials: "include",
+        redirect: "error",
+        headers: body
+          ? { "content-type": form ? "application/x-www-form-urlencoded" : "application/json" }
+          : {},
+        body: body
+          ? form
+            ? new URLSearchParams(body).toString()
+            : JSON.stringify(body)
+          : undefined,
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (cause) {
+      throw new Error("暂时无法连接认证服务，请稍后重试。", { cause });
+    }
+    const data = await response.json().catch((cause) => {
+      if (
+        cause?.name === "AbortError" ||
+        cause?.name === "TimeoutError" ||
+        cause instanceof TypeError
+      ) {
+        throw new Error("暂时无法连接认证服务，请稍后重试。", { cause });
+      }
+      if (response.ok && response.status !== 204)
+        throw new Error("认证服务返回了无法读取的响应。", { cause });
+      return null;
     });
-    const data = await response.json().catch(() => null);
     if (!response.ok) {
       const error = new Error(
-        response.status === 401 || data?.error === "invalid_grant"
-          ? "登录已失效，请重新登录。"
-          : `认证请求失败（${response.status}）。`,
+        path === "/sign-in/email" && response.status === 401
+          ? "邮箱或密码不正确，请重新输入。"
+          : response.status === 401 || data?.error === "invalid_grant"
+            ? "登录已失效，请重新登录。"
+            : `认证请求失败（${response.status}）。`,
       );
       error.status = response.status;
       error.code = data?.error;
@@ -112,8 +134,7 @@ export function createAccountClient({
       } catch (error) {
         // A transport failure does not mean the local login UI failed to load.
         // Leave sign-in accessible and retain the failure for the dialog.
-        if (current === generation)
-          emit({ status: "ready", user: null, error: "无法恢复自建服务登录：" + error.message });
+        if (current === generation) emit({ status: "ready", user: null, error: error.message });
       }
     },
     async signIn(email, password) {

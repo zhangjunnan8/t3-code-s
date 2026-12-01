@@ -1,10 +1,4 @@
-/**
- * HomeCluster: permanently delete a thread, including its Codex sessions.
- *
- * Upstream "Delete" removes the conversation from T3 but leaves Codex's own history, so Codex
- * can still show and resume it. Purge deletes the native sessions first and only then deletes
- * the T3 thread: if Codex refuses, nothing is deleted in T3 and the person can try again.
- */
+/** Permanently remove the bound provider sessions before deleting their T3 conversation. */
 import {
   CommandId,
   HomeclusterPurgeError,
@@ -17,6 +11,8 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { DELETED_THREAD_TITLE } from "../orchestration-v2/ProjectionMaintenance.ts";
@@ -44,77 +40,115 @@ interface NativeTarget {
   readonly thread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly nativeThreadId: string;
+  readonly cwd: string;
+  readonly modelSelection: OrchestrationV2AppThread["modelSelection"];
 }
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projects = yield* ProjectService.ProjectService;
   const sql = yield* SqlClient.SqlClient;
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
 
-  /** Deletes one native session and confirms Codex no longer has it. */
-  const deleteNative = Effect.fn("HomeclusterThreadPurge.deleteNative")(function* (
+  const prepare = Effect.fn("HomeclusterThreadPurge.prepare")(function* (
     target: NativeTarget,
+    ownedNativeIds: ReadonlySet<string>,
   ) {
-    return yield* Effect.gen(function* () {
-      const instanceId = target.providerThread.providerInstanceId;
-      const adapter = yield* registry.get(instanceId);
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: instanceId,
-        threadId: target.thread.id,
+    const instanceId = target.providerThread.providerInstanceId;
+    const adapter = yield* registry.get(instanceId);
+    if (adapter.driver !== target.providerThread.driver || !adapter.nativeThreadDeletion) {
+      return yield* Effect.fail(`此 CLI（${instanceId}）未提供可验证的原生会话删除方式。`);
+    }
+    const runtimePolicy = {
+      runtimeMode: target.thread.runtimeMode,
+      interactionMode: target.thread.interactionMode,
+      cwd: target.cwd,
+    };
+    if (adapter.nativeThreadDeletion !== "session") {
+      return yield* adapter.nativeThreadDeletion({
+        providerThread: target.providerThread,
+        nativeId: target.nativeThreadId,
+        cwd: target.cwd,
+        runtimePolicy,
       });
-      const session = yield* adapter.openSession({
-        threadId: target.thread.id,
-        providerSessionId,
-        modelSelection: target.thread.modelSelection,
-        runtimePolicy: {
-          runtimeMode: target.thread.runtimeMode,
-          interactionMode: target.thread.interactionMode,
-          cwd: null,
-        },
-        initialNativeThreadId: target.nativeThreadId,
+    }
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: instanceId,
+      threadId: target.thread.id,
+    });
+    const session = yield* adapter.openSession({
+      threadId: target.thread.id,
+      providerSessionId,
+      modelSelection: target.modelSelection,
+      runtimePolicy,
+      initialNativeThreadId: target.nativeThreadId,
+    });
+    if (session.prepareNativeThreadDeletion) {
+      return yield* session.prepareNativeThreadDeletion({
+        providerThread: target.providerThread,
+        ownedNativeIds,
       });
-      const deleteNativeThread = session.deleteNativeThread;
-      if (deleteNativeThread === undefined) {
-        return yield* Effect.fail(
-          `${target.providerThread.driver} cannot delete its sessions from T3 Code.`,
-        );
-      }
-      let lastError = "";
-      for (let attempt = 1; attempt <= DELETE_ATTEMPTS; attempt += 1) {
-        const outcome = yield* deleteNativeThread({ providerThread: target.providerThread }).pipe(
-          Effect.result,
-        );
-        if (outcome._tag === "Success") {
-          lastError = "";
-          break;
-        }
-        lastError = describe(outcome.failure);
+    }
+    if (!session.deleteNativeThread)
+      return yield* Effect.fail(`此 CLI（${instanceId}）无法删除原生会话。`);
+    const remove = session.deleteNativeThread({ providerThread: target.providerThread });
+    return Effect.gen(function* () {
+      for (let attempt = 1; ; attempt++) {
+        const result = yield* remove.pipe(Effect.result);
+        if (result._tag === "Success") return;
         if (
           attempt === DELETE_ATTEMPTS ||
-          !/active writer|(?:is|still) loaded|thread is active|in use/i.test(lastError)
-        )
-          break;
+          !/active writer|(?:is|still) loaded|thread is active|in use/i.test(
+            describe(result.failure),
+          )
+        ) {
+          return yield* result.failure;
+        }
         yield* Effect.sleep(DELETE_RETRY_DELAY);
       }
-      if (lastError !== "") return yield* Effect.fail(lastError);
-    }).pipe(
-      Effect.scoped,
-      Effect.timeout("2 minutes"),
-      Effect.match({
-        onSuccess: (): HomeclusterPurgedNativeThread => ({
-          providerInstanceId: target.providerThread.providerInstanceId,
-          nativeThreadId: target.nativeThreadId,
-          deleted: true,
-        }),
-        onFailure: (cause): HomeclusterPurgedNativeThread => ({
-          providerInstanceId: target.providerThread.providerInstanceId,
-          nativeThreadId: target.nativeThreadId,
-          deleted: false,
-          detail: describe(cause),
-        }),
+    });
+  });
+
+  const removeBindings = Effect.fn("HomeclusterThreadPurge.removeBindings")(function* (
+    targets: ReadonlyArray<NativeTarget>,
+  ) {
+    const result: HomeclusterPurgedNativeThread[] = targets.map(
+      ({ providerThread, nativeThreadId }) => ({
+        providerInstanceId: providerThread.providerInstanceId,
+        nativeThreadId,
+        deleted: false,
       }),
     );
+    const actions: Array<Effect.Effect<void, Error | string>> = [];
+    for (const [index, target] of targets.entries()) {
+      const ownedNativeIds = new Set(
+        targets
+          .filter(
+            (other) =>
+              other.providerThread.providerInstanceId === target.providerThread.providerInstanceId,
+          )
+          .map((other) => other.nativeThreadId),
+      );
+      const prepared = yield* prepare(target, ownedNativeIds).pipe(
+        Effect.timeout("2 minutes"),
+        Effect.result,
+      );
+      if (prepared._tag === "Failure") {
+        result[index] = { ...result[index]!, detail: describe(prepared.failure) };
+        return result;
+      }
+      actions.push(prepared.success);
+    }
+    for (const [index, action] of actions.entries()) {
+      const outcome = yield* action.pipe(Effect.timeout("2 minutes"), Effect.result);
+      result[index] =
+        outcome._tag === "Success"
+          ? { ...result[index]!, deleted: true }
+          : { ...result[index]!, detail: describe(outcome.failure) };
+      if (outcome._tag === "Failure") break;
+    }
+    return result;
   });
 
   const purgeThread = Effect.fn("HomeclusterThreadPurge.purgeThread")(function* (
@@ -133,7 +167,7 @@ const make = Effect.gen(function* () {
               commit(type, CommandId.make(`homecluster-purge:${id}`)),
             );
           const records = yield* orchestrator
-            .getThreadRecords(threadId, ["runs", "providerThreads"])
+            .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
             .pipe(Effect.mapError(() => fail("not_found", "This thread no longer exists.")));
           const thread = records.thread;
           if (thread.deletedAt !== null) {
@@ -152,12 +186,13 @@ const make = Effect.gen(function* () {
           // Side chats are deleted with their parent thread, so their sessions go too.
           const targets: Array<NativeTarget> = [];
           const seen = new Set<string>();
+          const group = new Set([threadId, ...childIds].map(String));
           for (const id of [threadId, ...childIds]) {
             const owned =
               id === threadId
                 ? records
                 : yield* orchestrator
-                    .getThreadRecords(id, ["runs", "providerThreads"])
+                    .getThreadRecords(id, ["runs", "providerThreads", "providerTurns"])
                     .pipe(Effect.mapError((cause) => fail("failed", describe(cause))));
             if (id !== threadId && owned.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status))) {
               return yield* fail("running", "Stop the thread's side chats before deleting it.");
@@ -173,34 +208,63 @@ const make = Effect.gen(function* () {
                 "T3 cannot verify a native session for this thread. Its history was kept.",
               );
             }
-            for (const providerThread of owned.providerThreads) {
+            const bindings = owned.providerThreads.flatMap((provider) => [
+              provider,
+              ...owned.providerTurns
+                .filter(
+                  (turn) =>
+                    turn.providerThreadId === provider.id &&
+                    turn.nativeThreadRef?.nativeId &&
+                    turn.nativeThreadRef.nativeId !== provider.nativeThreadRef?.nativeId,
+                )
+                .map((turn) => ({ ...provider, nativeThreadRef: turn.nativeThreadRef! })),
+            ]);
+            for (const providerThread of bindings) {
               const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+              if (providerThread.appThreadId !== id) continue;
               if (
-                providerThread.appThreadId !== id ||
-                nativeThreadId == null ||
-                seen.has(`${providerThread.providerInstanceId}:${nativeThreadId}`)
+                !nativeThreadId ||
+                providerThread.nativeThreadRef?.strength !== "strong" ||
+                providerThread.nativeThreadRef.driver !== providerThread.driver
               ) {
-                continue;
+                return yield* fail("failed", "无法核实 CLI 原生会话的绑定，已保留对话。");
               }
-              if (
-                providerThread.driver !== "codex" ||
-                providerThread.nativeThreadRef?.strength !== "strong"
-              ) {
-                return yield* fail(
-                  "failed",
-                  "Only confirmed Codex session bindings can be permanently deleted.",
-                );
-              }
-              const shared = yield* sql`SELECT 1 FROM orchestration_v2_projection_provider_threads p
-          JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
-          WHERE t.deleted_at IS NULL AND p.thread_id <> ${id} AND p.driver = 'codex'
-          AND json_extract(p.payload_json, '$.nativeThreadRef.nativeId') = ${nativeThreadId} LIMIT 1`.pipe(
+              const key = `${providerThread.providerInstanceId}\0${nativeThreadId}`;
+              if (seen.has(key)) continue;
+              const owners = yield* sql<{
+                thread_id: string;
+              }>`SELECT p.thread_id FROM orchestration_v2_projection_provider_threads p
+                JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
+                WHERE t.deleted_at IS NULL AND p.driver = ${providerThread.driver}
+                AND json_extract(p.payload_json, '$.nativeThreadRef.nativeId') = ${nativeThreadId}
+                UNION SELECT u.thread_id FROM orchestration_v2_projection_provider_turns u
+                JOIN orchestration_v2_projection_threads t ON t.thread_id = u.thread_id
+                WHERE t.deleted_at IS NULL AND json_extract(u.payload_json, '$.nativeThreadRef.driver') = ${providerThread.driver}
+                AND json_extract(u.payload_json, '$.nativeThreadRef.nativeId') = ${nativeThreadId}`.pipe(
                 Effect.mapError((cause) => fail("failed", describe(cause))),
               );
-              if (shared.length)
-                return yield* fail("failed", "Another T3 thread also owns this native session.");
-              seen.add(`${providerThread.providerInstanceId}:${nativeThreadId}`);
-              targets.push({ thread: owned.thread, providerThread, nativeThreadId });
+              if (owners.some((row) => !group.has(row.thread_id))) {
+                return yield* fail("failed", "其他 T3 对话也绑定了这个 CLI 会话，请先核对绑定。");
+              }
+              const project = yield* projects.getById(owned.thread.projectId);
+              const cwd =
+                owned.thread.worktreePath ??
+                Option.getOrNull(Option.map(project, (p) => p.workspaceRoot));
+              if (!cwd) return yield* fail("failed", "无法确定这个 CLI 会话所在的工作区。");
+              seen.add(key);
+              const modelSelection = owned.runs.findLast(
+                (run) => run.providerThreadId === providerThread.id,
+              )?.modelSelection ?? {
+                ...owned.thread.modelSelection,
+                instanceId: providerThread.providerInstanceId,
+              };
+              targets.push({
+                thread: owned.thread,
+                providerThread,
+                nativeThreadId,
+                cwd,
+                modelSelection,
+              });
             }
           }
 
@@ -213,7 +277,7 @@ const make = Effect.gen(function* () {
               ),
             );
           }
-          const native = yield* Effect.forEach(targets, deleteNative, { concurrency: 1 });
+          const native = yield* removeBindings(targets).pipe(Effect.scoped);
           if (native.some((entry) => !entry.deleted)) {
             if (targets.length > 0 && !wasArchived) {
               yield* dispatch("thread.unarchive").pipe(Effect.ignore);
@@ -236,7 +300,7 @@ const make = Effect.gen(function* () {
             Effect.mapError((cause) =>
               fail(
                 "failed",
-                `Codex sessions were deleted, but T3 could not delete the thread: ${describe(cause)}`,
+                `CLI sessions were deleted, but T3 could not delete the thread: ${describe(cause)}`,
               ),
             ),
           );

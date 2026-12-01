@@ -8,6 +8,7 @@ export function createAccountClient(options: {
   issuer: string;
   clientId: string;
   resource: string;
+  fetch?: typeof globalThis.fetch;
 }): {
   getSnapshot(): Snapshot;
   subscribe(callback: () => void): () => void;

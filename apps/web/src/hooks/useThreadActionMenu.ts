@@ -204,7 +204,7 @@ export function useThreadActionMenu(input: {
       switch (action) {
         case "sync-codex":
           return void refreshThread(threadRef);
-        case "purge-codex":
+        case "purge-native":
           return openPurge(threadRef, thread.title);
         case "find":
           onFind?.(threadRef);

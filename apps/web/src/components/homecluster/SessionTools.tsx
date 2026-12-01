@@ -118,10 +118,11 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
       }
       if (!result.value.t3Deleted) {
         const removed = result.value.native.filter((entry) => entry.deleted).length;
-        const detail = result.value.native.find((entry) => !entry.deleted)?.detail;
+        const failed = result.value.native.find((entry) => entry.detail);
+        const detail = failed ? `${failed.providerInstanceId} · ${failed.detail}` : undefined;
         setError(
           [
-            gt("The T3 thread was kept. Codex removed {removed} of {total} sessions.", {
+            gt("T3 kept the thread. Removed {removed} of {total} bound CLI sessions.", {
               removed,
               total: result.value.native.length,
             }),
@@ -156,12 +157,14 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
           <DialogTitle>{gt("Permanently delete this thread?")}</DialogTitle>
           <DialogDescription>
             {gt(
-              "Deletes this conversation, its side chats, and their bound Codex sessions on this machine. Project files and independent forks are kept.",
+              "Permanently deletes this thread, its side chats, and their original sessions in each connected CLI. Project files and independent forks are kept.",
             )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <p className="break-words font-medium">{target.title}</p>
+          <p className="mb-3 break-words rounded-md border bg-muted/40 px-3 py-2 text-sm font-medium">
+            {target.title}
+          </p>
           <Label htmlFor="confirm-thread-title">{gt("Type the thread title to confirm")}</Label>
           <Input
             id="confirm-thread-title"

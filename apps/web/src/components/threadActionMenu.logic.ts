@@ -32,7 +32,7 @@ export type ThreadActionMenuId =
   | "copy-thread-id"
   | "archive"
   | "sync-codex"
-  | "purge-codex"
+  | "purge-native"
   | "delete";
 
 export type DraftActionMenuId =
@@ -360,13 +360,13 @@ export function buildThreadActionMenuItems(
         ? resolve(msg("Delete from T3"))
         : resolve(msg("Delete", { $context: "verb, delete the thread" })),
       destructive: true,
-      icon: "trash",
+      icon: state.supports.homeclusterSessions ? "list-minus" : "trash",
     },
     ...(state.supports.homeclusterSessions
       ? [
           {
-            id: "purge-codex" as const,
-            label: resolve(msg("Permanently delete…")),
+            id: "purge-native" as const,
+            label: resolve(msg("Delete from T3 and CLI…")),
             icon: "trash",
             destructive: true,
             disabled: state.isRunning,

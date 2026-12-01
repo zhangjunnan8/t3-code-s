@@ -27,6 +27,8 @@ import {
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts";
+import { piHome, piLaunchSessionDir, resolvePiSessionsDir } from "./usage.ts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -492,6 +494,69 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     }),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
+    }),
+    nativeThreadDeletion: Effect.fn("PiAdapter.prepareNativeThreadDeletion")(function* ({
+      nativeId,
+      cwd,
+    }) {
+      const home = piHome(
+        options.environment,
+        yield* HostProcess.HomeDirectory,
+        yield* HostProcess.Platform,
+      );
+      const configured = piLaunchSessionDir(options.settings.launchArgs);
+      const root = configured
+        ? path.resolve(cwd, expandHomePath(configured, home))
+        : resolvePiSessionsDir(options.environment, home, path);
+      const inside = (dir: string, file: string) => {
+        const relative = path.relative(dir, file);
+        return (
+          relative !== "" &&
+          relative !== ".." &&
+          !relative.startsWith(".." + path.sep) &&
+          !path.isAbsolute(relative)
+        );
+      };
+      if (
+        !path.isAbsolute(nativeId) ||
+        path.extname(nativeId) !== ".jsonl" ||
+        !inside(root, nativeId)
+      ) {
+        return yield* protocolError("Pi 会话路径不在这个实例的会话目录中。");
+      }
+      const check = Effect.gen(function* () {
+        if (!(yield* fileSystem.exists(path.dirname(nativeId)))) return false;
+        const directory = yield* fileSystem.realPath(path.dirname(nativeId));
+        const realRoot = yield* fileSystem.realPath(root);
+        if (!inside(realRoot, path.join(directory, path.basename(nativeId))))
+          return yield* protocolError("Pi 会话路径指向其他目录。");
+        const entry = (yield* fileSystem.readDirectoryEntries(directory)).find(
+          (item) => item.name === path.basename(nativeId),
+        );
+        if (!entry) return false;
+        if (entry.type !== "File") return yield* protocolError("Pi 会话路径不是普通文件。");
+        const line = yield* fileSystem
+          .stream(nativeId)
+          .pipe(
+            Stream.decodeText(),
+            Stream.splitLines,
+            Stream.runHead,
+            Effect.map(Option.getOrUndefined),
+          );
+        const header = line && Option.getOrUndefined(decodeSessionLine(line));
+        if (
+          recordString(header, "type") !== "session" ||
+          !recordString(header, "id") ||
+          !recordString(header, "cwd")
+        )
+          return yield* protocolError("文件缺少有效的 Pi 会话头。");
+        return true;
+      });
+      yield* check;
+      return Effect.gen(function* () {
+        if (yield* check) yield* fileSystem.remove(nativeId);
+        if (yield* check) return yield* protocolError("Pi 会话文件仍然存在。");
+      });
     }),
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,

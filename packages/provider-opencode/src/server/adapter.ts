@@ -1,3 +1,4 @@
+import { prepareOpenCodeDeletion } from "./nativeDeletion.ts";
 import type {
   Event as OpenCodeEvent,
   Message as OpenCodeMessage,
@@ -4415,6 +4416,35 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 ),
               ),
           ),
+          prepareNativeThreadDeletion: ({ providerThread, ownedNativeIds }) =>
+            prepareOpenCodeDeletion(nativeThreadId(providerThread), ownedNativeIds, {
+              exists: (sessionID) =>
+                sdkCall("session.get", { sessionID }, (signal) =>
+                  client.session.get({ sessionID }, { signal }),
+                ).pipe(
+                  Effect.flatMap((response) =>
+                    unwrapData("session.get", response).id === sessionID
+                      ? Effect.succeed(true)
+                      : Effect.fail(protocolError("OpenCode 返回了其他会话的 ID。")),
+                  ),
+                  Effect.catchIf(isOpenCodeNotFound, () => Effect.succeed(false)),
+                ),
+              children: (sessionID) =>
+                sdkCall("session.children", { sessionID }, (signal) =>
+                  client.session.children({ sessionID }, { signal }),
+                ).pipe(
+                  Effect.map((response) =>
+                    unwrapData("session.children", response).map((child) => child.id),
+                  ),
+                ),
+              remove: (sessionID) =>
+                sdkCall("session.delete", { sessionID }, (signal) =>
+                  client.session.delete({ sessionID }, { signal }),
+                ).pipe(
+                  Effect.asVoid,
+                  Effect.catchIf(isOpenCodeNotFound, () => Effect.void),
+                ),
+            }),
           readThreadSnapshot: (snapshotInput) =>
             readSnapshot(snapshotInput.providerThread).pipe(
               Effect.mapError(

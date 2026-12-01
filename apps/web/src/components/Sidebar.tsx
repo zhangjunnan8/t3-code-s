@@ -2999,7 +2999,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "sync-codex":
             return void refreshThread(threadRef);
-          case "purge-codex":
+          case "purge-native":
             return openPurge(threadRef, thread.title);
           case "delete": {
             if (confirmThreadDelete) {

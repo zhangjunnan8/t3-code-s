@@ -39,7 +39,7 @@ import {
   makeGrokAcpRuntime,
   resolveGrokAcpBaseModelId,
 } from "./acpSupport.ts";
-import { grokReasoningOptionsFromModel } from "./status.ts";
+import { runGrokCliCommand, grokReasoningOptionsFromModel } from "./status.ts";
 import {
   extractGrokPlanMarkdownFromToolCallData,
   extractXAiAcpBackgroundToolMutation,
@@ -473,6 +473,16 @@ export const makeGrokAdapterV2 = Effect.fn("makeGrokAdapterV2")(function* (
 ) {
   return yield* makeAcpAdapterV2({
     instanceId: options.instanceId,
+    deleteCliSession: Effect.fn("grok.deleteCliSession")(function* (id, cwd) {
+      const result = yield* runGrokCliCommand(
+        options.settings,
+        ["sessions", "delete", id],
+        options.environment,
+        cwd,
+      );
+      if (result.code !== 0)
+        return yield* Effect.fail(`原生删除命令失败（退出码 ${result.code}）。`);
+    }),
     flavor: makeGrokAcpAdapterFlavor(options, yield* HostProcess.HomeDirectory),
     selfInvocation: options.selfInvocation,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),

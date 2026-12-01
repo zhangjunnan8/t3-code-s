@@ -293,10 +293,11 @@ function displayNameFromGrokModelSlug(slug: string): string {
     .join(" ");
 }
 
-const runGrokCliCommand = Effect.fn("GrokProviderStatus.runGrokCliCommand")(function* (
+export const runGrokCliCommand = Effect.fn("GrokProviderStatus.runGrokCliCommand")(function* (
   grokSettings: GrokSettings,
   args: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
+  cwd?: string,
 ) {
   const command = grokSettings.binaryPath || "grok";
   const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
@@ -304,6 +305,7 @@ const runGrokCliCommand = Effect.fn("GrokProviderStatus.runGrokCliCommand")(func
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {
       env: environment,
+      ...(cwd ? { cwd } : {}),
       shell: spawnCommand.shell,
     }),
   );

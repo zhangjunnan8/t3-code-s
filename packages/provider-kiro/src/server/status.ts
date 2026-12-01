@@ -110,10 +110,11 @@ export const buildInitialKiroProviderSnapshot = Effect.fn(
   });
 });
 
-const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
+export const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
   settings: KiroSettings,
   args: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
+  cwd?: string,
 ) {
   const command = settings.binaryPath || "kiro-cli";
   const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
@@ -121,6 +122,7 @@ const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {
       env: environment,
+      ...(cwd ? { cwd } : {}),
       shell: spawnCommand.shell,
     }),
   );
