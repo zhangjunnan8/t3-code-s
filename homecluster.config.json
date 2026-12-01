@@ -1,0 +1,12 @@
+{
+  "issuer": "https://hct3-s7-auth.xinytech.top/api/auth",
+  "clientId": "jfSFanJhslgVijSkmNpGgHHTaaaEGpqD",
+  "relay": "https://hct3-s7-client.xinytech.top",
+  "authOrigin": "https://hct3-s7-auth.xinytech.top",
+  "hostedAppUrl": "https://hct3-s7-web.xinytech.top",
+  "name": "HomeCluster Sessions Lab",
+  "packageName": "homecluster-sessions-lab",
+  "appId": "top.xinytech.homecluster.sessionslab",
+  "scheme": "homecluster-sessions-lab",
+  "rendererScheme": "homecluster-connect-lab"
+}

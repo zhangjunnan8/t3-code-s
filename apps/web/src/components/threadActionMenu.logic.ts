@@ -31,6 +31,8 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
+  | "sync-codex"
+  | "purge-codex"
   | "delete";
 
 export type DraftActionMenuId =
@@ -117,6 +119,7 @@ export interface ThreadActionMenuState {
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
   readonly supports: {
+    readonly homeclusterSessions?: boolean;
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
@@ -333,6 +336,16 @@ export function buildThreadActionMenuItems(
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],
     },
+    ...(state.supports.homeclusterSessions
+      ? [
+          {
+            id: "sync-codex" as const,
+            label: resolve(msg("Refresh Codex history")),
+            icon: "refresh-cw",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
       id: "archive",
@@ -343,10 +356,23 @@ export function buildThreadActionMenuItems(
     },
     {
       id: "delete",
-      label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
+      label: state.supports.homeclusterSessions
+        ? resolve(msg("Delete from T3"))
+        : resolve(msg("Delete", { $context: "verb, delete the thread" })),
       destructive: true,
       icon: "trash",
     },
+    ...(state.supports.homeclusterSessions
+      ? [
+          {
+            id: "purge-codex" as const,
+            label: resolve(msg("Permanently delete…")),
+            icon: "trash",
+            destructive: true,
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
   ];
   return state.canOperate
     ? items

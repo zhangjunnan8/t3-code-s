@@ -2,6 +2,7 @@
   "name": "@t3tools/desktop",
   "version": "0.1.13",
   "private": true,
+  "productName": "HomeCluster Sessions Lab",
   "type": "module",
   "main": "dist-electron/boot.cjs",
   "scripts": {

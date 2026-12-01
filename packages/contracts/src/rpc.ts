@@ -502,6 +502,13 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+// HomeCluster: all added RPCs live in ./homecluster.ts (see HOMECLUSTER.md hook points).
+import {
+  HOMECLUSTER_WS_METHODS,
+  WsHomeclusterPurgeThreadRpc,
+  WsHomeclusterSyncThreadRpc,
+  WsHomeclusterSyncThreadsRpc,
+} from "./homecluster.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -767,6 +774,7 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  ...HOMECLUSTER_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2845,4 +2853,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsHomeclusterSyncThreadRpc,
+  WsHomeclusterSyncThreadsRpc,
+  WsHomeclusterPurgeThreadRpc,
 ).middleware(RpcScopeAuthorization);

@@ -460,6 +460,17 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /** The same parent, side-chat and deletion locks as the built-in delete command. */
+  readonly withThreadDeletion?: <A, E, R>(
+    threadId: ThreadId,
+    use: (
+      sideChatIds: ReadonlyArray<ThreadId>,
+      dispatch: (
+        type: "thread.archive" | "thread.unarchive" | "thread.delete",
+        commandId: CommandId,
+      ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>,
+    ) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | OrchestratorV2Error, R>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -17357,6 +17368,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const withSideChatLocks = <A, E, R>(
+    threadId: ThreadId,
+    run: (sideChatIds: ReadonlyArray<ThreadId>) => Effect.Effect<A, E, R>,
+  ) =>
+    threadDispatch.withLock(
+      threadId,
+      liveSideChatIds(threadId).pipe(
+        Effect.flatMap((ids) =>
+          ids.reduce((locked, id) => threadDispatch.withLock(id, locked), run(ids)),
+        ),
+      ),
+    );
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -17407,16 +17431,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.archive" ||
       command.type === "thread.unarchive"
     ) {
-      const cascade = threadDispatch.withLock(
-        command.threadId,
-        liveSideChatIds(command.threadId).pipe(
-          Effect.flatMap((sideChatIds) =>
-            sideChatIds.reduce(
-              (locked, sideChatId) => threadDispatch.withLock(sideChatId, locked),
-              dispatchWithReceiptEffect(command, sideChatIds),
-            ),
-          ),
-        ),
+      const cascade = withSideChatLocks(command.threadId, (ids) =>
+        dispatchWithReceiptEffect(command, ids),
       );
       return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
@@ -17974,6 +17990,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    // @effect-diagnostics-next-line effectFnOpportunity:off -- Preserve the callback-specific result and error types on the locked operation.
+    withThreadDeletion: (threadId, use) =>
+      threadDispatch.withDeletionLock(
+        withSideChatLocks(threadId, (ids) =>
+          use(ids, (type, commandId) =>
+            dispatchWithReceiptEffect({ type, threadId, commandId }, ids),
+          ),
+        ),
+      ),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

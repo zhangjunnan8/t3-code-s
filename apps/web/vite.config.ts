@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+import lab from "../../homecluster.config.json" with { type: "json" };
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -20,7 +22,18 @@ import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
-const repoEnv = loadRepoEnv();
+const repoEnv = loadRepoEnv({
+  baseEnv: {
+    ...process.env,
+    VITE_T3CODE_RELAY_URL: lab.relay,
+    T3CODE_RELAY_URL: lab.relay,
+    VITE_HOSTED_APP_URL: lab.hostedAppUrl,
+    VITE_CLERK_PUBLISHABLE_KEY:
+      "pk_test_" + Buffer.from(new URL(lab.relay).hostname + "$").toString("base64"),
+    VITE_CLERK_JWT_TEMPLATE: "selfhost",
+    VITE_CLERK_CLI_OAUTH_CLIENT_ID: lab.clientId,
+  },
+});
 Object.assign(process.env, repoEnv);
 
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
@@ -358,6 +371,20 @@ export default defineConfig(({ command }) => {
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
     },
     resolve: {
+      alias: [
+        {
+          find: /^@clerk\/(react|electron\/react)$/,
+          replacement: NodeURL.fileURLToPath(
+            new URL("./src/selfhost/better-auth-react.tsx", import.meta.url),
+          ),
+        },
+        {
+          find: /^@clerk\/electron\/passkeys$/,
+          replacement: NodeURL.fileURLToPath(
+            new URL("./src/selfhost/passkeys.ts", import.meta.url),
+          ),
+        },
+      ],
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
     },

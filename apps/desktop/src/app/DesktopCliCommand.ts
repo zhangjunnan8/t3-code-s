@@ -465,4 +465,20 @@ export const make = Effect.gen(function* () {
   return DesktopCliCommand.of({ state, install, uninstall, addToPath, installOnFirstLaunch });
 });
 
-export const layer = Layer.effect(DesktopCliCommand, make);
+// A portable fork must never install or remove the official t3 shell launcher.
+const unavailable = Effect.succeed({
+  supported: false,
+  installedPath: null,
+  onPath: false,
+  launcherPath: null,
+} as const);
+export const layer = Layer.succeed(
+  DesktopCliCommand,
+  DesktopCliCommand.of({
+    state: unavailable,
+    install: unavailable,
+    uninstall: unavailable,
+    addToPath: unavailable,
+    installOnFirstLaunch: Effect.void,
+  }),
+);

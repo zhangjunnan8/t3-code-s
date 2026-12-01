@@ -13,8 +13,13 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = "t3code";
-const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
+// The existing self-hosted service allows this exact renderer Origin. OS links have their own scheme.
+const DESKTOP_PRODUCTION_SCHEME = "homecluster-connect-lab";
+const DESKTOP_DEVELOPMENT_SCHEME = "homecluster-connect-lab-dev";
+
+export function getAppLinkScheme(dev: boolean) {
+  return dev ? "homecluster-sessions-lab-dev" : "homecluster-sessions-lab";
+}
 
 export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
