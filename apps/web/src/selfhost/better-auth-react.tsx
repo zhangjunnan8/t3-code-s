@@ -48,9 +48,8 @@ function CloudBindings() {
       setItems(await environments.list());
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the signed-in account's remote bindings when its dialog opens.
   useEffect(() => {
@@ -85,9 +84,8 @@ function CloudBindings() {
       );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   return (
     <section className="space-y-2" aria-busy={busy}>
@@ -326,7 +324,7 @@ let restoring: Promise<void> | undefined;
 export function ClerkProvider({ children }: ClerkProviderProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore the external Better Auth session on the first provider mount.
   useEffect(() => {
-    restoring ??= account.restore();
+    if (!restoring) restoring = account.restore();
     const retryIfUnknown = () => {
       const snapshot = account.getSnapshot();
       if (snapshot.user === undefined && snapshot.error) void account.restore();

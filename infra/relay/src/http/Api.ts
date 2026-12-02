@@ -1052,7 +1052,9 @@ export const layerTokenApi = HttpApiBuilder.group(
           scope: args.payload.scope,
         });
         yield* Effect.annotateCurrentSpan({
-          "relay.auth.mode": config.oidc ? "oidc_bearer_token_exchange" : "clerk_bearer_token_exchange",
+          "relay.auth.mode": config.oidc
+            ? "oidc_bearer_token_exchange"
+            : "clerk_bearer_token_exchange",
           "relay.oauth.client_id": args.payload.client_id,
           "relay.oauth.scopes": args.payload.scope,
         });
@@ -1060,12 +1062,17 @@ export const layerTokenApi = HttpApiBuilder.group(
           return yield* new HttpApiError.Unauthorized({});
         }
 
-        const verified = yield* (config.oidc
-          ? OidcUserTokens.verify(config.oidc, args.payload.subject_token)
-          : verifyClerkBearerToken(config, args.payload.subject_token)).pipe(
-          Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
-        );
-        if (!verified.sub || !hasExpectedClerkAudience(verified.aud, config.oidc?.audience ?? config.clerkJwtAudience)) {
+        const verified = yield* config.oidc
+          ? OidcUserTokens.verify(config.oidc, args.payload.subject_token).pipe(
+              Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
+            )
+          : verifyClerkBearerToken(config, args.payload.subject_token).pipe(
+              Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
+            );
+        if (
+          !verified.sub ||
+          !hasExpectedClerkAudience(verified.aud, config.oidc?.audience ?? config.clerkJwtAudience)
+        ) {
           return yield* relayAuthInvalidError("invalid_bearer");
         }
         const proofKeyThumbprint = yield* requireDpopProof().pipe(
@@ -1741,7 +1748,10 @@ function verifyClerkOAuthBearerToken(
 export function verifyRelayClientBearerToken(
   config: RelayConfiguration.RelayConfiguration["Service"],
   token: string,
-) {
+): Effect.Effect<
+  { sub: string; mode: "oidc_bearer" | "clerk_session_bearer" | "clerk_oauth_bearer" },
+  ClerkTokenVerificationFailed
+> {
   if (config.oidc) {
     return OidcUserTokens.verify(config.oidc, token).pipe(
       Effect.map(({ sub }) => ({ sub, mode: "oidc_bearer" as const })),

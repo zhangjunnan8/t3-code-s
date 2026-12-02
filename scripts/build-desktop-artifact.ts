@@ -2865,6 +2865,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
+  const updateChannel = resolveDesktopUpdateChannel(version);
   buildConfig.publish = null;
 
   if (platform === "mac") {

@@ -1570,7 +1570,7 @@ describe("DesktopWindow", () => {
           assert.isTrue(webPreferences.contextIsolation);
           assert.equal(webPreferences.zoomMode, "isolated");
           assert.equal(
-            webPreferences.preload,
+            webPreferences.preload?.replaceAll("\\", "/"),
             "/repo/apps/desktop/dist-electron/preview-pick-preload.cjs",
           );
         }).pipe(Effect.provide(layer));
@@ -1599,7 +1599,7 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("will-navigate listener was not registered");
         }
         for (const [url, expectedPrevented] of [
-          ["t3code-dev://app/threads?id=1#latest", false],
+          ["homecluster-connect-lab-dev://app/threads?id=1#latest", false],
           ["t3code-dev://other/", true],
           ["t3code://app/", true],
         ] as const) {

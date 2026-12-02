@@ -715,7 +715,7 @@ describe("PiAdapterV2", () => {
         );
         const prepare = adapter.nativeThreadDeletion;
         assert.isFunction(prepare);
-        if (typeof prepare !== "function") throw new Error("Pi deletion missing");
+        if (typeof prepare !== "function") return yield* Effect.die("Pi deletion missing");
         const op = (nativeId: string) =>
           prepare({ nativeId, cwd: temp, runtimePolicy, providerThread });
         assert.isTrue(Exit.isFailure(yield* Effect.exit(op(outside))));

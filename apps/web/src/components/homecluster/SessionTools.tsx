@@ -37,7 +37,7 @@ export function RefreshHistoryButton() {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    try {
+    await (async () => {
       const results = await Promise.all(targets.map(refresh));
       let added = 0,
         moved = 0,
@@ -63,9 +63,9 @@ export function RefreshHistoryButton() {
           { added, moved, skipped, conflicts, failed },
         ),
       });
-    } finally {
+    })().finally(() => {
       setBusy(false);
-    }
+    });
   };
   return targets.length ? (
     <SidebarHeaderIconButton
@@ -107,7 +107,7 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
     if (busy || title !== target.title) return;
     setBusy(true);
     setError("");
-    try {
+    await (async () => {
       const result = await run({
         environmentId: target.environmentId,
         input: { threadId: target.threadId, confirmedTitle: title },
@@ -141,9 +141,9 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
           : gt("Thread permanently deleted"),
       });
       close();
-    } finally {
+    })().finally(() => {
       setBusy(false);
-    }
+    });
   };
   return (
     <Dialog

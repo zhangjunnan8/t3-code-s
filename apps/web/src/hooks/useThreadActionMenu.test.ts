@@ -35,6 +35,11 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("../state/homecluster", () => ({
+  supportsSessionTools: () => false,
+  openPurge: vi.fn(),
+  refreshThread: vi.fn(),
+}));
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
