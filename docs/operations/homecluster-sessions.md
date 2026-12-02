@@ -1,6 +1,6 @@
-# HomeCluster Sessions Lab（Windows）
+# T3 Code S（Windows）
 
-`homecluster` 是首个修改分支。Windows r4（`0.1.13-sessions.4`）的官方基线为 `homecluster/base-r4`（`66cc44d75b95b76933443b6864054a5354d52c27`），构建源码为 `homecluster/r4`（`37b5bfb9a47071717cc0a988bc4b2e30a4e42cc3`）。自建 Relay 在同一分支使用 OIDC 校验。Web 和 Electron 共享原有的账号、环境、配对、侧栏和会话操作入口。
+`homecluster` 是首个修改分支。T3 Code S r4（`0.1.13-sessions.4+t3-code-s.3`）的官方基线为 `homecluster/base-r4`（`66cc44d75b95b76933443b6864054a5354d52c27`），构建源码为 `homecluster/r4-s3`（`e6bcd602f653171e9cd138be82d597fe3c377695`）。早期 HomeCluster Sessions Lab r4 的源码保留在 `homecluster/r4`。自建 Relay 在同一分支使用 OIDC 校验。Web 和 Electron 共享原有的账号、环境、配对、侧栏和会话操作入口。
 
 ## 构建
 
@@ -10,7 +10,9 @@
 node scripts/build-homecluster-windows.mjs <同版win-unpacked路径> <新输出目录>
 ```
 
-启动输出目录中的 **HomeCluster Sessions Lab.exe**。服务端和客户端的默认端口是 13917，可用 `HOMECLUSTER_SESSIONS_PORT` 单独指定。T3 数据目录是 `%USERPROFILE%\.homecluster-sessions-lab`，Codex 使用其中的 `codex` 子目录。若要从 Codex CLI 接续此处创建的会话，请在专用终端设置 `$env:CODEX_HOME=Join-Path $env:USERPROFILE '.homecluster-sessions-lab/codex'`。Electron 使用独立的系统协议、Windows 应用 ID、用户配置目录并关闭自动更新。认证和 Relay 的公共地址在仓库根目录的 `homecluster.config.json`。登录要求相应的自建服务在线。
+启动输出目录中的 **T3 Code S.exe**。Windows 程序、快捷方式及包使用 T3 Code S 名称及仓库内 T3 图标，npm 标识为 `t3-code-s`。默认端口是 13917，可用 `HOMECLUSTER_SESSIONS_PORT` 单独指定。T3 数据目录是 `%USERPROFILE%\.homecluster-sessions-lab`，Codex 使用其中的 `codex` 子目录。若要从 Codex CLI 接续此处创建的会话，请在专用终端设置 `$env:CODEX_HOME=Join-Path $env:USERPROFILE '.homecluster-sessions-lab/codex'`。Electron 沿用独立的系统协议、Windows 应用 ID 和用户配置目录，自动更新关闭。认证和 Relay 的公共地址在仓库根目录的 `homecluster.config.json`。
+
+PC-6600H 的 Windows 登录任务 `T3 Code S Host` 直接启动便携版。该机的隔离主目录联接到原 Stage7 私有数据，保留项目、环境 ID 和公网绑定。升级该主机时先核对并备份现有数据及任务，确认对话没有运行，再交接给新程序。采用同一数据目录的新旧后端应依次运行。客户端打开后应通过原公网连接读回已保存设备上的项目与消息，并在认证服务短时离线后保留原连接记录。
 
 ## 更新上游
 
@@ -18,15 +20,15 @@ node scripts/build-homecluster-windows.mjs <同版win-unpacked路径> <新输出
 
 1. 在干净的检出中切换到 `main`。运行 `git fetch --no-tags upstream refs/heads/main:refs/remotes/upstream/main` 和 `git merge --ff-only upstream/main`，用 `git rev-parse main upstream/main` 核对两行 SHA 相同。快进失败时保留现有引用并检查分歧。
 2. 选定官方发布标签或精确提交。需要取单个官方标签时，运行 `git fetch --no-tags upstream refs/tags/<官方标签>:refs/tags/<官方标签>`。用 `git rev-parse "<官方标签>^{commit}"` 取得新基线的完整 SHA。确认 `git merge-base --is-ancestor <新基线SHA> upstream/main` 退出码为 0，再用 `git switch -c custom/<官方版本> <新基线SHA>` 开分支。无标签时可用短 SHA 命名。
-3. 在新分支对照三份差异。下表以 r4 为上次发行版本。`git log --reverse --oneline homecluster/base-r4..homecluster/r4` 会列出五个功能提交。按依赖顺序，对仍需要的提交执行 `git cherry-pick -x <提交>`。如果官方已提供同等功能，记录对应的上游实现和验证结果。如果接口改变，在新分支调用新版接口。发行后补充的维护文档另从旧修改分支核对。
+3. 在新分支对照三份差异。下表以当前 T3 Code S r4 为上次发行版本。`git log --reverse --oneline homecluster/base-r4..homecluster/r4-s3` 可列出逐项改动。按依赖顺序，对仍需要的提交执行 `git cherry-pick -x <提交>`。如果官方已提供同等功能，记录对应的上游实现和验证结果。如果接口改变，在新分支调用新版接口。发行后补充的维护文档另从旧修改分支核对。
 
-   | 要回答的问题                     | 命令                                          |
-   | -------------------------------- | --------------------------------------------- |
-   | r4 在旧官方基线上改过什么？      | `git diff homecluster/base-r4 homecluster/r4` |
-   | 官方从旧基线到新基线改过什么？   | `git diff homecluster/base-r4 <新基线SHA>`    |
-   | 移植完成后，新版还需要哪些定制？ | `git diff <新基线SHA> HEAD`                   |
+   | 要回答的问题                     | 命令                                             |
+   | -------------------------------- | ------------------------------------------------ |
+   | r4 在旧官方基线上改过什么？      | `git diff homecluster/base-r4 homecluster/r4-s3` |
+   | 官方从旧基线到新基线改过什么？   | `git diff homecluster/base-r4 <新基线SHA>`       |
+   | 移植完成后，新版还需要哪些定制？ | `git diff <新基线SHA> HEAD`                      |
 
-4. 运行 `git range-diff homecluster/base-r4..homecluster/r4 <新基线SHA>..HEAD`，逐项核对旧功能。重点检查自建账号与 Relay、环境能力、会话 RPC、各 CLI 提供商和 Electron 入口。自建账号适配在 `apps/web/src/selfhost`，会话合约在 `packages/contracts/src/homecluster.ts`，实现位于 `apps/server/src/homecluster`。新增界面继续复用 T3 的设置、菜单、按钮、弹窗和翻译。
+4. 运行 `git range-diff homecluster/base-r4..homecluster/r4-s3 <新基线SHA>..HEAD`，逐项核对旧功能。重点检查自建账号与 Relay、环境能力、会话 RPC、各 CLI 提供商和 Electron 入口。自建账号适配在 `apps/web/src/selfhost`，会话合约在 `packages/contracts/src/homecluster.ts`，实现位于 `apps/server/src/homecluster`。新增界面继续复用 T3 的设置、菜单、按钮、弹窗和翻译。
 5. 运行受影响的 server、web、desktop 类型检查及相关测试。用对应官方版本的 Electron 运行时构建独立包。在本机和 6600H 验证登录、经自建 Relay 连接、项目内容和重开恢复。在启用 `homeclusterSessions` 的主机上，用临时会话验证启动同步、手动刷新去重、混合 CLI 删除的确认与取消，以及重开后另一条会话仍可读取。在旧主机上核对基础连接和原有菜单。功能由会话所在主机公布，客户端安装版本与远端能力分别记录。
 6. 验收通过后，用 `git tag -a homecluster/base-rN <新基线SHA> -m "<官方版本及提交>"` 和 `git tag -a homecluster/rN <构建用SHA> -m "<包版本及验收记录>"` 固定本次发行。N 为本次修改版编号。记录两个完整 SHA、配套自建服务提交、安装包 SHA-256 及测试环境。保留旧分支与标签，修改版只在对应分支发行，`main` 继续跟随官方。
 
