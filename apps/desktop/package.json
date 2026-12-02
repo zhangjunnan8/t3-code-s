@@ -2,7 +2,6 @@
   "name": "@t3tools/desktop",
   "version": "0.1.13",
   "private": true,
-  "productName": "HomeCluster Sessions Lab",
   "type": "module",
   "main": "dist-electron/boot.cjs",
   "scripts": {
@@ -45,5 +44,5 @@
     "tailwindcss": "^4.0.0",
     "vite-plus": "catalog:"
   },
-  "productName": "T3 Code (Beta)"
+  "productName": "T3 Code S"
 }

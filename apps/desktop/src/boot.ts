@@ -2,7 +2,7 @@
 const lab = require("../../../homecluster.config.json");
 const os = require("node:os");
 const path = require("node:path");
-const labHome = path.join(os.homedir(), "." + lab.packageName);
+const labHome = path.join(os.homedir(), lab.dataDirectoryName);
 require("node:fs").mkdirSync(path.join(labHome, "codex"), { recursive: true });
 Object.assign(process.env, {
   T3CODE_DESKTOP_APP_USER_MODEL_ID: lab.appId,

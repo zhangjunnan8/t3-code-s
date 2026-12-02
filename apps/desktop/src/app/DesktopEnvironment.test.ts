@@ -38,6 +38,14 @@ const makeEnvironment = (
 ) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
+  it("uses the Windows package display name for the r4 release", () => {
+    const branding = DesktopEnvironment.resolveDesktopAppBranding({
+      isDevelopment: false,
+      appVersion: "0.1.13-sessions.4+t3-code-s.1",
+    });
+    assert.equal(branding.displayName, "T3 Code S");
+  });
+
   it.effect("uses the packaged Windows server sidecar as the backend root", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment({
@@ -68,8 +76,8 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.homecluster-sessions-lab/dev");
+      assert.equal(production.stateDir, "/Users/alice/.homecluster-sessions-lab/userdata");
     }),
   );
 });

@@ -37,6 +37,13 @@ NodeAssert.ok(!inside(template, output) && !inside(output, template));
 const desktopRequire = NodeModule.createRequire(NodePath.join(root, "apps/desktop/package.json"));
 const builderRequire = NodeModule.createRequire(desktopRequire.resolve("electron-builder"));
 const asar = NodeModule.createRequire(builderRequire.resolve("app-builder-lib"))("@electron/asar");
+const windowsRequire = NodeModule.createRequire(
+  builderRequire.resolve("electron-builder-squirrel-windows"),
+);
+const rcedit = windowsRequire.resolve("electron-winstaller/vendor/rcedit.exe");
+const windowsIcon = NodePath.join(root, "assets/prod/t3-black-windows.ico");
+const pngIcon = NodePath.join(root, "assets/prod/black-universal-1024.png");
+const releaseVersion = desktopPackage.version + "-sessions.4+t3-code-s.1";
 const sourceAsar = (name) => NodePath.join(template, "resources", name + ".asar");
 const metadata = JSON.parse(asar.extractFile(sourceAsar("app"), "package.json"));
 NodeAssert.ok(
@@ -96,11 +103,15 @@ try {
         recursive: true,
       });
     } else {
+      const icons = NodePath.join(tree, "apps/desktop/resources");
+      await NodeFSP.mkdir(icons, { recursive: true });
+      await NodeFSP.copyFile(windowsIcon, NodePath.join(icons, "icon.ico"));
+      await NodeFSP.copyFile(pngIcon, NodePath.join(icons, "icon.png"));
       Object.assign(metadata, {
         name: lab.packageName,
         productName: lab.name,
         author: "HomeCluster",
-        version: desktopPackage.version + "-sessions.4",
+        version: releaseVersion,
         description: lab.name,
         t3codeCommitHash: NodeChildProcess.execFileSync("git", ["rev-parse", "--short", "HEAD"], {
           cwd: root,
@@ -131,9 +142,33 @@ try {
     if (await NodeFSP.realpath(dir).catch(() => null))
       await NodeFSP.cp(dir, NodePath.join(resources, name), { recursive: true });
   }
-  await NodeFSP.cp(
-    NodePath.join(template, shells[0]),
-    NodePath.join(stage, "output", lab.name + ".exe"),
+  const executable = lab.name + ".exe";
+  const shellPath = NodePath.join(stage, "output", executable);
+  await NodeFSP.copyFile(NodePath.join(template, shells[0]), shellPath);
+  NodeChildProcess.execFileSync(
+    rcedit,
+    [
+      shellPath,
+      "--set-icon",
+      windowsIcon,
+      "--set-version-string",
+      "ProductName",
+      lab.name,
+      "--set-version-string",
+      "FileDescription",
+      lab.name,
+      "--set-version-string",
+      "InternalName",
+      executable,
+      "--set-version-string",
+      "OriginalFilename",
+      executable,
+      "--set-file-version",
+      desktopPackage.version + ".4",
+      "--set-product-version",
+      desktopPackage.version + ".4",
+    ],
+    { windowsHide: true },
   );
   NodeAssert.deepEqual(
     asar.extractFile(
