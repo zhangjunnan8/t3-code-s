@@ -4,6 +4,12 @@ T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provid
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
+## HomeCluster 修改版的维护
+
+本地 `main` 仅快进跟随官方 `upstream/main`。每次采用新的官方发布标签或精确提交，从该提交新建 `custom/<官方版本>` 分支，在该分支迁移旧功能、验收并打包。修改分支不合回 `main`。首个修改分支沿用 `homecluster`。
+
+升级时用旧基线和旧发行标签提取改动，核对官方两版之间的接口变化，再将新分支与新基线对比。r4 可直接比较 `homecluster/base-r4` 和 `homecluster/r4`。具体命令、隔离包验收及打标签步骤见[维护说明](docs/operations/homecluster-sessions.md)。
+
 ## What makes T3 Code special?
 
 We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
