@@ -43,7 +43,7 @@ const windowsRequire = NodeModule.createRequire(
 const rcedit = windowsRequire.resolve("electron-winstaller/vendor/rcedit.exe");
 const windowsIcon = NodePath.join(root, "assets/prod/t3-black-windows.ico");
 const pngIcon = NodePath.join(root, "assets/prod/black-universal-1024.png");
-const releaseVersion = desktopPackage.version + "-sessions.4+t3-code-s.1";
+const releaseVersion = desktopPackage.version + "-sessions.4+t3-code-s.2";
 const sourceAsar = (name) => NodePath.join(template, "resources", name + ".asar");
 const metadata = JSON.parse(asar.extractFile(sourceAsar("app"), "package.json"));
 NodeAssert.ok(

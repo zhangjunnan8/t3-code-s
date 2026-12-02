@@ -126,22 +126,27 @@ export function createAccountClient({
       tokens = null;
       expires = 0;
       emit({ status: "loading", user: undefined });
+      let sessionRead = false;
       try {
         const session = await api("/get-session");
+        sessionRead = true;
         if (current !== generation) return;
         if (session?.user) await authorize(session.user, current);
         else emit({ status: "ready", user: null });
       } catch (error) {
-        // A transport failure does not mean the local login UI failed to load.
-        // Leave sign-in accessible and retain the failure for the dialog.
-        if (current === generation) emit({ status: "ready", user: null, error: error.message });
+        // The shared account service removes saved relay routes on confirmed sign-out.
+        // A failed device grant or an unreachable issuer leaves the account unknown.
+        if (current === generation) {
+          const signedOut = !sessionRead && error.status === 401;
+          emit({ status: "ready", user: signedOut ? null : undefined, error: error.message });
+        }
       }
     },
     async signIn(email, password) {
       const current = ++generation;
       tokens = null;
       expires = 0;
-      emit({ status: "ready", user: null });
+      emit({ status: "ready", user: undefined });
       const login = await api("/sign-in/email", { body: { email, password } });
       if (current !== generation) throw new Error("登录操作已取消。");
       await authorize(login.user, current);

@@ -327,6 +327,22 @@ export function ClerkProvider({ children }: ClerkProviderProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore the external Better Auth session on the first provider mount.
   useEffect(() => {
     restoring ??= account.restore();
+    const retryIfUnknown = () => {
+      const snapshot = account.getSnapshot();
+      if (snapshot.user === undefined && snapshot.error) void account.restore();
+    };
+    // Windows can bring up the desktop before its network route is ready.
+    let retry: number | undefined;
+    let mounted = true;
+    void restoring.then(() => {
+      if (mounted) retry = window.setTimeout(retryIfUnknown, 5000);
+    });
+    window.addEventListener("online", retryIfUnknown);
+    return () => {
+      mounted = false;
+      window.clearTimeout(retry);
+      window.removeEventListener("online", retryIfUnknown);
+    };
   }, []);
   return (
     <>

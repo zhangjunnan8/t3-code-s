@@ -13,6 +13,7 @@ describe("self-hosted sign-in", () => {
     });
     await account.restore();
     expect(account.getSnapshot().error).toBe("暂时无法连接认证服务，请稍后重试。");
+    expect(account.getSnapshot().user).toBeUndefined();
     await expect(account.signIn("test@example.invalid", "fixture")).rejects.toThrow(
       "暂时无法连接认证服务，请稍后重试。",
     );
@@ -20,10 +21,23 @@ describe("self-hosted sign-in", () => {
     await account.restore();
     expect(account.getSnapshot()).toEqual({ status: "ready", user: null });
   });
+  it("keeps the account unknown when a saved browser session cannot obtain a device grant", async () => {
+    const account = client(async (input) =>
+      String(input).endsWith("/get-session")
+        ? Response.json({ user: { id: "test", email: "test@example.invalid" } })
+        : Response.json({}, { status: 503 }),
+    );
+    const observed = new Set();
+    account.subscribe(() => observed.add(account.getSnapshot().user));
+    await account.restore();
+    expect(account.getSnapshot().error).toContain("503");
+    expect(observed).toEqual(new Set([undefined]));
+  });
   it("distinguishes bad credentials, expired login and malformed responses", async () => {
     const account = client(async () => Response.json({}, { status: 401 }));
     await account.restore();
     expect(account.getSnapshot().error).toBe("登录已失效，请重新登录。");
+    expect(account.getSnapshot().user).toBeNull();
     await expect(account.signIn("test@example.invalid", "wrong")).rejects.toThrow(
       "邮箱或密码不正确",
     );
