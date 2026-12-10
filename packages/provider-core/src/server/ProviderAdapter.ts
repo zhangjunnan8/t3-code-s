@@ -892,6 +892,17 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly readThreadSnapshot: (
     input: ProviderAdapterV2ReadThreadSnapshotInput,
   ) => Effect.Effect<ProviderAdapterV2ThreadSnapshot, ProviderAdapterV2Error>;
+  /**
+   * T3 Code S: permanently remove the native thread from the provider's own storage, so the
+   * provider's clients can no longer show or resume it. Absent when the provider cannot.
+   */
+  readonly prepareNativeThreadDeletion?: (input: {
+    readonly ownedNativeIds: ReadonlySet<string>;
+    readonly providerThread: OrchestrationV2ProviderThread;
+  }) => Effect.Effect<Effect.Effect<void, Error | string>, Error | string>;
+  readonly deleteNativeThread?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+  }) => Effect.Effect<void, ProviderAdapterV2Error>;
   readonly uploadFeedback?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly reason?: string;
@@ -938,6 +949,16 @@ export class ProviderAdapterV2 extends Context.Service<
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /** Prepare deletion without creating or resuming a conversation. The caller checks every
+     * binding before running any returned operation. Session-based adapters open transport only. */
+    readonly nativeThreadDeletion?:
+      | "session"
+      | ((input: {
+          readonly nativeId: string;
+          readonly cwd: string;
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+        }) => Effect.Effect<Effect.Effect<void, Error | string>, Error | string, Scope.Scope>);
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;

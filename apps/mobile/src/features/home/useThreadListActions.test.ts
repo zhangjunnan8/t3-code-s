@@ -13,6 +13,12 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+const permanentDeletion = vi.hoisted(() => ({ supported: false, confirm: vi.fn() }));
+vi.mock("../../state/t3-code-s", () => ({
+  supportsPermanentDeletion: () => permanentDeletion.supported,
+  confirmPermanentThreadDeletion: permanentDeletion.confirm,
+}));
+
 const state = vi.hoisted(() => ({
   connectedEnvironmentIds: [] as EnvironmentId[],
   pendingOrder: null as object | null,
@@ -293,6 +299,26 @@ describe("thread list operation permissions", () => {
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
+  });
+
+  it("offers a separate CLI purge without executing the ordinary delete", () => {
+    permanentDeletion.supported = true;
+    try {
+      useThreadListActions().confirmDeleteThread(makeThread());
+      const buttons = state.alerts.at(-1)?.buttons;
+      expect(buttons?.map((button) => button.text)).toEqual([
+        "Cancel",
+        "Delete only from T3",
+        "Delete from T3 and CLI…",
+      ]);
+      expect(state.requests).toEqual([]);
+      buttons?.[2]?.onPress?.();
+      expect(permanentDeletion.confirm).toHaveBeenCalledOnce();
+      expect(state.requests).toEqual([]);
+    } finally {
+      permanentDeletion.supported = false;
+      permanentDeletion.confirm.mockClear();
+    }
   });
 });
 

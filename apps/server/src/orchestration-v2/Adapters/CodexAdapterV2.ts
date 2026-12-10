@@ -2294,6 +2294,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
+    nativeThreadDeletion: "session",
     openSession: Effect.fn("CodexAdapterV2.openSession")(
       function* (input) {
         const scope = yield* Scope.Scope;
@@ -9987,6 +9988,46 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
                       driver: CODEX_PROVIDER,
                       providerThreadId: threadInput.providerThread.id,
+                      cause,
+                    }),
+                ),
+              ),
+          ),
+          // T3 Code S: Codex removes the rollout, its state rows and indexes for this thread.
+          deleteNativeThread: Effect.fn("CodexAdapterV2.deleteNativeThread")(
+            function* (threadInput) {
+              const threadId = yield* getNativeThreadId(threadInput.providerThread);
+              yield* ensureInitialized;
+              const missing = (error: unknown) =>
+                isCodexThreadNotFoundError(error) ||
+                (isCodexAppServerRequestError(error) &&
+                  error.code === -32600 &&
+                  [
+                    `no rollout found for thread id ${threadId}`,
+                    `thread not loaded: ${threadId}`,
+                  ].includes(error.errorMessage));
+              yield* client
+                .request("thread/delete", { threadId })
+                .pipe(Effect.catchIf(missing, () => Effect.void));
+              const remaining = yield* client
+                .request("thread/read", { threadId, includeTurns: false })
+                .pipe(
+                  Effect.as(true),
+                  Effect.catchIf(missing, () => Effect.succeed(false)),
+                );
+              if (remaining)
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: "Codex still has the deleted session.",
+                });
+            },
+            (effect) =>
+              effect.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CODEX_PROVIDER,
+                      detail: `thread/delete failed: ${cause.message}`,
                       cause,
                     }),
                 ),

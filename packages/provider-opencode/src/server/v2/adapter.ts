@@ -1,3 +1,4 @@
+import { prepareOpenCodeDeletion } from "../nativeDeletion.ts";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
@@ -5786,6 +5787,37 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
             ),
           ),
+      ),
+      prepareNativeThreadDeletion: Effect.fn("OpenCode2Adapter.prepareNativeThreadDeletion")(
+        function* ({ providerThread, ownedNativeIds }) {
+          const id = yield* sessionIdOf(providerThread);
+          return yield* prepareOpenCodeDeletion(id, ownedNativeIds, {
+            exists: (id) =>
+              client.session
+                .get({ sessionID: Session.ID.make(id) })
+                .pipe(
+                  Effect.as(true),
+                  Effect.catchTags({ SessionNotFoundError: () => Effect.succeed(false) }),
+                ),
+            children: Effect.fnUntraced(function* (id) {
+              const children: string[] = [];
+              const seen = new Set<string>();
+              let page = yield* client.session.list({ parentID: Session.ID.make(id) });
+              for (;;) {
+                children.push(...page.data.map((child) => child.id));
+                const cursor = page.cursor.next;
+                if (!cursor) return children;
+                if (seen.has(cursor)) return yield* Effect.fail("OpenCode 会话列表分页异常。");
+                seen.add(cursor);
+                page = yield* client.session.list({ cursor });
+              }
+            }),
+            remove: (id) =>
+              client.session
+                .remove({ sessionID: Session.ID.make(id) })
+                .pipe(Effect.asVoid, Effect.catchTags({ SessionNotFoundError: () => Effect.void })),
+          });
+        },
       ),
       readThreadSnapshot: Effect.fn("OpenCode2Adapter.readThreadSnapshot")(
         function* ({ providerThread }) {

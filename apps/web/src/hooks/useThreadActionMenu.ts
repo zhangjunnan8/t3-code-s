@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { openPurge, refreshThread, supportsSessionTools } from "../state/t3-code-s";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -129,6 +130,7 @@ export function useThreadActionMenu(input: {
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
+      t3CodeSSessions: supportsSessionTools(threadRef.environmentId),
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
@@ -205,6 +207,10 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
+        case "sync-codex":
+          return void refreshThread(threadRef);
+        case "purge-native":
+          return openPurge(threadRef, thread.title);
         case "find":
           onFind?.(threadRef);
           return;

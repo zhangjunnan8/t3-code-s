@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -725,6 +726,54 @@ describe("PiAdapterV2", () => {
       assert.include(turnError.cause, { detail: "Pi does not support dedicated Plan mode" });
       assert.isFalse(fake.allRequests().some((request) => request["type"] === "prompt"));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "deletes only the bound Pi transcript and rejects a project file and a malformed transcript",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temp = yield* fs.makeTempDirectoryScoped();
+        const root = path.join(temp, "sessions");
+        yield* fs.makeDirectory(root);
+        const target = path.join(root, "first.jsonl");
+        const sibling = path.join(root, "second.jsonl");
+        const outside = path.join(temp, "project.jsonl");
+        for (const file of [target, sibling, outside]) {
+          yield* fs.writeFileString(
+            file,
+            '{"type":"session","id":"test-session","cwd":"test-project"}\n',
+          );
+        }
+        const fake = yield* makeFakePi;
+        const { runtime } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        const adapter = yield* makeAdapter(
+          fake,
+          '--session-dir "' + root.replaceAll("\\", "/") + '"',
+        );
+        const prepare = adapter.nativeThreadDeletion;
+        assert.isFunction(prepare);
+        if (typeof prepare !== "function") return yield* Effect.die("Pi deletion missing");
+        const op = (nativeId: string) =>
+          prepare({ nativeId, cwd: temp, runtimePolicy, providerThread });
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(op(outside))));
+        const remove = yield* op(target);
+        assert.isTrue(yield* fs.exists(target));
+        yield* remove;
+        yield* yield* op(target);
+        assert.isFalse(yield* fs.exists(target));
+        assert.isTrue(yield* fs.exists(sibling));
+        assert.isTrue(yield* fs.exists(outside));
+        yield* fs.writeFileString(target, '{"user":"project"}\n');
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(op(target))));
+        assert.isTrue(yield* fs.exists(target));
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect(

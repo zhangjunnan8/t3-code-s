@@ -1,3 +1,4 @@
+import { prepareAntigravityDeletion } from "../acp/AntigravityNativeDeletion.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -1147,7 +1148,7 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+    const acpAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
       makeRuntime,
@@ -1179,6 +1180,36 @@ export const AntigravityDriver: ProviderDriver<
           threadId,
         }),
     });
+    const orchestrationAdapter: typeof acpAdapter = {
+      ...acpAdapter,
+      nativeThreadDeletion: Effect.fn("AntigravityDriver.prepareNativeThreadDeletion")(function* ({
+        nativeId,
+        cwd,
+      }) {
+        const { spawn, executable } = yield* prepareSpawn(cwd, processEnvironment);
+        const platform = yield* HostProcess.Platform;
+        const onFailure = (cause: unknown) =>
+          new ProviderSetupError({
+            instanceId,
+            operation: "session",
+            detail: cause instanceof Error ? cause.message : "Antigravity 会话操作失败。",
+            cause,
+          });
+        const remove = yield* Effect.tryPromise({
+          try: () =>
+            prepareAntigravityDeletion({
+              executable: executable.executablePath,
+              platform,
+              profile: profileDirectory,
+              environment: spawn.env ?? processEnvironment,
+              id: nativeId,
+              cwd,
+            }),
+          catch: onFailure,
+        });
+        return Effect.tryPromise({ try: remove, catch: onFailure });
+      }),
+    };
     const textGeneration = yield* makeAntigravityTextGeneration({
       profileDirectory,
       defaultModel,

@@ -35,6 +35,11 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("../state/t3-code-s", () => ({
+  supportsSessionTools: () => false,
+  openPurge: vi.fn(),
+  refreshThread: vi.fn(),
+}));
 vi.mock("../components/customSnoozeDialogStore", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,

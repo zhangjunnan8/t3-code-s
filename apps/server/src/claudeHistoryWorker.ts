@@ -1,4 +1,8 @@
-import { forkSession, getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
+// @effect-diagnostics nodeBuiltinImport:off -- Standalone SDK worker uses Node paths and lstat to verify exact transcript deletion.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { deleteSession, forkSession, getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import * as Schema from "effect/Schema";
 
 // Bundled import.meta.main is always true; imports must have no side effects.
@@ -12,6 +16,53 @@ const decodeHistoryOptions = Schema.decodeSync(
   ),
 );
 
+// getSessionInfo omits empty transcripts. Inspect exact UUIDs, including the subagent
+// directory the SDK documents can outlive a failed delete. Never follow directory links.
+async function deleteClaudeHistory(sessionId: string): Promise<void> {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) {
+    throw new Error("Claude 会话 ID 无效。");
+  }
+  const projects = NodePath.resolve(
+    process.env.CLAUDE_CONFIG_DIR || NodePath.join(NodeOS.homedir(), ".claude"),
+    "projects",
+  );
+  const findFiles = async () => {
+    const found: string[] = [];
+    const dirs = await NodeFSP.readdir(projects, { withFileTypes: true }).catch((cause) => {
+      if (cause.code === "ENOENT") return [];
+      throw cause;
+    });
+    for (const dir of dirs) {
+      if (!dir.isDirectory() && !dir.isSymbolicLink()) continue;
+      const directory = NodePath.join(projects, dir.name);
+      for (const name of [sessionId + ".jsonl", sessionId]) {
+        const file = NodePath.join(directory, name);
+        const stat = await NodeFSP.lstat(file).catch((cause) => {
+          if (cause.code === "ENOENT") return undefined;
+          throw cause;
+        });
+        if (stat) {
+          if (dir.isSymbolicLink() || stat.isSymbolicLink())
+            throw new Error("Claude 会话存储路径包含符号链接。");
+          found.push(file);
+        }
+      }
+    }
+    return found;
+  };
+  const before = await findFiles();
+  if (before.length === 0) return;
+  const transcripts = before.filter((file) => file.endsWith(".jsonl"));
+  if (
+    transcripts.length !== 1 ||
+    before.some((file) => NodePath.dirname(file) !== NodePath.dirname(transcripts[0]!))
+  ) {
+    throw new Error("Claude 会话存在重复记录或残留的子会话目录，请核对后重试。");
+  }
+  await deleteSession(sessionId);
+  if ((await findFiles()).length) throw new Error("Claude 仍保留着这个会话的记录。");
+}
+
 export async function runClaudeHistoryWorker(
   method: string | undefined,
   sessionId: string | undefined,
@@ -19,6 +70,10 @@ export async function runClaudeHistoryWorker(
 ): Promise<void> {
   const options = decodeHistoryOptions(rawOptions ?? "{}");
   if (!sessionId) throw new Error("Claude history session id is required.");
+  if (method === "deleteSession") {
+    await deleteClaudeHistory(sessionId);
+    return;
+  }
   const result =
     method === "getSessionMessages"
       ? await getSessionMessages(sessionId, options)

@@ -79,7 +79,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
-import { isCursorSdkError } from "./sdk.ts";
+import { isCursorSdkError, loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
 
 const CURSOR_DRIVER_KIND = CursorAgentSdk.CURSOR_PROVIDER;
@@ -1124,6 +1124,43 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
     }),
     planSelectionTransition: Effect.fn("CursorAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
+    }),
+    nativeThreadDeletion: Effect.fn("CursorAdapter.prepareNativeThreadDeletion")(function* ({
+      nativeId,
+      cwd,
+      providerThread,
+    }) {
+      if (!nativeId.trim() || nativeId.startsWith("bc-"))
+        return yield* Effect.fail("Cursor 云端 Agent 不属于此本地 CLI 存储。");
+      const directory = providerThread.nativeMetadata?.cursorStoreCwd || cwd;
+      const onFailure = (cause: unknown) =>
+        new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: CursorAgentSdk.CURSOR_PROVIDER,
+          detail: cause instanceof Error ? cause.message : "Cursor 本地会话操作失败。",
+          cause,
+        });
+      const store = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () => loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: directory }),
+          catch: onFailure,
+        }),
+        (store) => Effect.promise(() => store.dispose()),
+      );
+      const read = Effect.tryPromise({
+        try: () => store.agents.get({ agentId: nativeId }),
+        catch: onFailure,
+      });
+      const record = yield* read;
+      if (record?.status === "running") return yield* Effect.fail("Cursor 会话仍在运行。");
+      return Effect.gen(function* () {
+        // The SDK cascades the local agent's runs, checkpoints and persisted events.
+        if (yield* read)
+          yield* Effect.tryPromise({
+            try: () => loadCursorSdk().Agent.delete(nativeId, { cwd: directory, store }),
+            catch: onFailure,
+          });
+        if (yield* read) return yield* Effect.fail("Cursor 的本地存储仍然包含这个 Agent。");
+      });
     }),
     openSession: Effect.fn("CursorAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {

@@ -32,6 +32,8 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
+  | "sync-codex"
+  | "purge-native"
   | "delete";
 
 export type DraftActionMenuId =
@@ -118,6 +120,7 @@ export interface ThreadActionMenuState {
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
   readonly supports: {
+    readonly t3CodeSSessions?: boolean;
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
@@ -345,6 +348,16 @@ export function buildThreadActionMenuItems(
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],
     },
+    ...(state.supports.t3CodeSSessions
+      ? [
+          {
+            id: "sync-codex" as const,
+            label: resolve(msg("Refresh Codex history")),
+            icon: "refresh-cw",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
       id: "archive",
@@ -355,10 +368,23 @@ export function buildThreadActionMenuItems(
     },
     {
       id: "delete",
-      label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
+      label: state.supports.t3CodeSSessions
+        ? resolve(msg("Delete from T3"))
+        : resolve(msg({ context: "verb, delete the thread" })`Delete`),
       destructive: true,
-      icon: "trash",
+      icon: state.supports.t3CodeSSessions ? "list-minus" : "trash",
     },
+    ...(state.supports.t3CodeSSessions
+      ? [
+          {
+            id: "purge-native" as const,
+            label: resolve(msg("Delete from T3 and CLI…")),
+            icon: "trash",
+            destructive: true,
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
   ];
   return state.canOperate
     ? items
