@@ -34,6 +34,10 @@
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         "knip-schemas.ts",
+        "build-t3-code-s-windows.mjs",
+        "package-t3-code-s-windows.mjs",
+        "t3-code-s-linux-update-feed.mjs",
+        "t3-code-s-brand.mjs",
         "linux-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",

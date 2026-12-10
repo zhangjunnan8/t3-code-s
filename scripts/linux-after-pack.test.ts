@@ -5,9 +5,60 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { removeSharedWriteAccess } from "./linux-after-pack.ts";
+import {
+  makePreparedCacheReadable,
+  removeSharedWriteAccess,
+  writeT3CodeSUpdateConfig,
+} from "./linux-after-pack.ts";
+
+describe("writeT3CodeSUpdateConfig", () => {
+  it("points S deb builds at the fixed Linux feed and leaves other builds alone", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-update-config-"));
+    try {
+      const file = NodePath.join(root, "resources", "app-update.yml");
+      const packageType = NodePath.join(root, "resources", "package-type");
+      await NodeFSP.mkdir(NodePath.dirname(file));
+      await writeT3CodeSUpdateConfig(root, "0.1.14-nightly.20261205.5772", true);
+      await writeT3CodeSUpdateConfig(root, "0.1.14-nightly.20261130.5465-s.4", false);
+      await expect(NodeFSP.access(file)).rejects.toThrow();
+      await expect(NodeFSP.access(packageType)).rejects.toThrow();
+      await writeT3CodeSUpdateConfig(root, "0.1.14-nightly.20261130.5465-s.4", true);
+      expect(await NodeFSP.readFile(file, "utf8")).toBe(
+        "provider: generic\n" +
+          "url: https://github.com/zhangjunnan8/t3-code-s/releases/download/update-feed\n" +
+          "channel: latest\n" +
+          "updaterCacheDirName: t3-code-s-updater\n",
+      );
+      expect(await NodeFSP.readFile(packageType, "utf8")).toBe("deb");
+      if (HostProcess.Platform.defaultValue() !== "win32") {
+        expect((await NodeFSP.stat(file)).mode & 0o777).toBe(0o644);
+        expect((await NodeFSP.stat(packageType)).mode & 0o777).toBe(0o644);
+      }
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("removeSharedWriteAccess", () => {
+  it("makes packaged cache blobs readable after a root-owned deb install", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-cache-modes-"));
+    try {
+      const cache = NodePath.join(root, "server-compile-cache");
+      await NodeFSP.mkdir(cache, { mode: 0o700 });
+      const blob = NodePath.join(cache, "12345678");
+      const outside = NodePath.join(root, "outside");
+      await NodeFSP.writeFile(blob, "bundled bytecode", { mode: 0o600 });
+      await NodeFSP.writeFile(outside, "private", { mode: 0o600 });
+      await NodeFSP.symlink(outside, NodePath.join(cache, "link"));
+      await makePreparedCacheReadable(cache);
+      expect((await NodeFSP.stat(cache)).mode & 0o777).toBe(0o755);
+      expect((await NodeFSP.stat(blob)).mode & 0o777).toBe(0o644);
+      expect((await NodeFSP.stat(outside)).mode & 0o777).toBe(0o600);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
   it("removes group and other write access from the packed app only", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-after-pack-"));
     try {
