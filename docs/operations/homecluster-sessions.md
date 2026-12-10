@@ -23,7 +23,11 @@ node scripts/build-t3-code-s-windows.mjs <同版win-unpacked路径> <新输出�
 早期自建部署在 `C:\Program Files\T3Code\policy.json` 中以 `HomeCluster private` 关闭了官方更新。S 版只对这个文件中无镜像地址的旧禁更规则做兼容：继承遥测、提供商等其他限制，S 更新单独读取 `C:\Program Files\T3CodeS\update-policy.json`（不存在则使用产品默认更新源）。这不会改写原文件；其他组织、组策略以及其他平台的更新限制继续生效。独立文件使用原策略格式，但仅允许 `limits.updates`，例如：
 
 ```json
-{"schemaVersion":1,"organization":"HomeCluster private","limits":{"updates":{"mode":"off"}}}
+{
+  "schemaVersion": 1,
+  "organization": "HomeCluster private",
+  "limits": { "updates": { "mode": "off" } }
+}
 ```
 
 `T3CODE_DISABLE_AUTO_UPDATE=true` 仍可明确禁用更新。管理员指定的镜像仍须提供 S 版清单，普通官方版本不会被安装。每次发布必须使用隔离安装身份和临时 `T3CODE_HOME` / `CODEX_HOME` 验证校验失败、下载、安装、重启和重复检查；不能在承载当前工作的日常实例上试更新。
