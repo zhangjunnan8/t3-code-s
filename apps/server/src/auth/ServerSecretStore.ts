@@ -165,6 +165,10 @@ export class ServerSecretStore extends Context.Service<
 >()("t3/auth/ServerSecretStore") {}
 
 /** @public */
+// Both clients open this T3 home. Each Relay has its own OAuth tokens, signing keys and tunnel.
+export const storedSecretName = (name: string) =>
+  name.startsWith("cloud-") ? `t3-code-s-${name}` : name;
+
 export const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -186,7 +190,7 @@ export const make = Effect.gen(function* () {
   const resolveSecretPath = (name: string): Effect.Effect<string, SecretStoreNameError> =>
     /[/\\\0]/.test(name)
       ? Effect.fail(new SecretStoreNameError({ resource: `secret ${JSON.stringify(name)}` }))
-      : Effect.succeed(path.join(serverConfig.secretsDir, `${name}.bin`));
+      : Effect.succeed(path.join(serverConfig.secretsDir, `${storedSecretName(name)}.bin`));
   const emptySecretRepair = yield* Semaphore.make(1);
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
