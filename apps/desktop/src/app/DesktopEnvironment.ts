@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import lab from "../../../../homecluster.config.json" with { type: "json" };
+import product from "../../../../t3-code-s.config.json" with { type: "json" };
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -104,9 +104,9 @@ export function resolveDesktopAppBranding(input: {
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
   return {
-    baseName: lab.name,
+    baseName: product.name,
     stageLabel,
-    displayName: stageLabel === "Beta" ? lab.name : `${lab.name} (${stageLabel})`,
+    displayName: stageLabel === "Beta" ? product.name : `${product.name} (${stageLabel})`,
   };
 }
 
@@ -200,7 +200,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, "client-settings.json"),
-    savedEnvironmentRegistryPath: path.join(stateDir, "saved-environments.json"),
+    savedEnvironmentRegistryPath: path.join(stateDir, "t3-code-s-saved-environments.json"),
     serverSettingsPath: path.join(stateDir, "settings.json"),
     logDir: path.join(stateDir, "logs"),
     browserArtifactsDir: path.join(stateDir, "browser-artifacts"),
@@ -230,8 +230,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
       isDevelopment
-        ? "top.xinytech.homecluster.sessionslab.dev"
-        : "top.xinytech.homecluster.sessionslab",
+        ? "top.xinytech.t3codes.dev"
+        : "top.xinytech.t3codes",
     ),
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,

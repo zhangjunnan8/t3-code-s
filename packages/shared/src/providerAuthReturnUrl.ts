@@ -8,8 +8,8 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
       [
         "t3code:",
         "t3code-dev:",
-        "homecluster-connect-lab:",
-        "homecluster-connect-lab-dev:",
+        "t3codes:",
+        "t3codes-dev:",
       ].includes(url.protocol) && url.host === "app";
     const web =
       ["http:", "https:"].includes(url.protocol) &&

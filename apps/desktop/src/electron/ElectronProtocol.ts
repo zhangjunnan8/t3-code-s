@@ -13,12 +13,12 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 
 const DESKTOP_HOST = "app";
-// The existing self-hosted service allows this exact renderer Origin. OS links have their own scheme.
-const DESKTOP_PRODUCTION_SCHEME = "homecluster-connect-lab";
-const DESKTOP_DEVELOPMENT_SCHEME = "homecluster-connect-lab-dev";
+// The self-hosted auth service and Relay must allow this renderer Origin.
+const DESKTOP_PRODUCTION_SCHEME = "t3codes";
+const DESKTOP_DEVELOPMENT_SCHEME = "t3codes-dev";
 
 export function getAppLinkScheme(dev: boolean) {
-  return dev ? "homecluster-sessions-lab-dev" : "homecluster-sessions-lab";
+  return dev ? "t3codes-dev" : "t3codes";
 }
 
 export function getDesktopScheme(isDevelopment: boolean): string {

@@ -17,6 +17,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import { makeCli } from "../binCli.ts";
+import { storedSecretName } from "../auth/ServerSecretStore.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -153,20 +154,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           yield* options.linkedByApp
             ? Effect.all([
                 fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${CLOUD_LINKED_USER_ID}.bin`,
+                  `${baseDir}/userdata/secrets/${storedSecretName(CLOUD_LINKED_USER_ID)}.bin`,
                   "user_app_linked",
                 ),
                 fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${CLOUD_ENDPOINT_RUNTIME_CONFIG}.bin`,
+                  `${baseDir}/userdata/secrets/${storedSecretName(CLOUD_ENDPOINT_RUNTIME_CONFIG)}.bin`,
                   "{}",
                 ),
                 fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
+                  `${baseDir}/userdata/secrets/${storedSecretName(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)}.bin`,
                   "relay_credential",
                 ),
               ])
             : fs.writeFileString(
-                `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
+                `${baseDir}/userdata/secrets/${storedSecretName(CLOUD_CLI_DESIRED_LINK_SECRET)}.bin`,
                 options.linkMode ?? "managed",
               );
         }
@@ -295,7 +296,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         yield* fs.chmod(relayClientPath, 0o755);
         yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
         yield* fs.writeFileString(
-          `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
+          `${baseDir}/userdata/secrets/${storedSecretName("cloud-cli-oauth-token")}.bin`,
           JSON.stringify({
             accessToken: "access",
             refreshToken: "refresh",

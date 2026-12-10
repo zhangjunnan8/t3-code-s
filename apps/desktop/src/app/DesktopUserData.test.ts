@@ -7,17 +7,17 @@ import * as PlatformError from "effect/PlatformError";
 
 import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
 
-it.effect("uses a separate lab profile on Windows in production and development", () =>
+it.effect("uses a separate T3 Code S profile on Windows in production and development", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "homecluster-profile-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-code-s-profile-" });
     const official = path.join(directory, "t3code-v2");
     yield* fs.makeDirectory(official);
     yield* fs.writeFileString(path.join(official, "Local State"), "official profile");
     for (const [isDevelopment, name] of [
-      [false, "homecluster-sessions-lab"],
-      [true, "homecluster-sessions-lab-dev"],
+      [false, "t3-code-s"],
+      [true, "t3-code-s-dev"],
     ] as const) {
       const destination = yield* resolveUserDataPath({
         appDataDirectory: directory,
@@ -28,6 +28,25 @@ it.effect("uses a separate lab profile on Windows in production and development"
       assert.isFalse(yield* fs.exists(path.join(destination, "Local State")));
     }
     assert.equal(yield* fs.readFileString(path.join(official, "Local State")), "official profile");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("imports the previous S Windows key once and always writes the branded profile", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-code-s-profile-" });
+    const legacy = path.join(directory, "homecluster-sessions-lab");
+    const preferred = path.join(directory, "t3-code-s");
+    yield* fs.makeDirectory(legacy);
+    const input = { appDataDirectory: directory, isDevelopment: false, platform: "win32" as const };
+    yield* fs.writeFileString(path.join(legacy, "Local State"), "old S key");
+    assert.equal(yield* resolveUserDataPath(input), preferred);
+    assert.equal(yield* fs.readFileString(path.join(preferred, "Local State")), "old S key");
+    yield* fs.writeFileString(path.join(preferred, "Local State"), "new S key");
+    assert.equal(yield* resolveUserDataPath(input), preferred);
+    assert.equal(yield* fs.readFileString(path.join(preferred, "Local State")), "new S key");
+    assert.equal(yield* fs.readFileString(path.join(legacy, "Local State")), "old S key");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

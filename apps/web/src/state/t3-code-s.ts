@@ -14,15 +14,15 @@ import { toastManager } from "../components/ui/toast";
 
 const sync = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "codex:sync",
-  tag: WS_METHODS.homeclusterSyncThreads,
+  tag: WS_METHODS.t3CodeSSyncThreads,
 });
 const single = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "codex:sync-thread",
-  tag: WS_METHODS.homeclusterSyncThread,
+  tag: WS_METHODS.t3CodeSSyncThread,
 });
 export const purge = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "codex:purge",
-  tag: WS_METHODS.homeclusterPurgeThread,
+  tag: WS_METHODS.t3CodeSPurgeThread,
 });
 
 const available = Atom.family((id: EnvironmentId) =>

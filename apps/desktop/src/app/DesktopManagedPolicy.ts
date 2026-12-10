@@ -8,9 +8,9 @@ import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
   layerWindowsRegistry,
   ManagedPolicyFileError,
-  readManagedPolicy,
   WindowsRegistry,
 } from "@t3tools/shared/managedPolicyFile";
+import { readT3CodeSManagedPolicy as readManagedPolicy } from "@t3tools/shared/t3CodeSManagedPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

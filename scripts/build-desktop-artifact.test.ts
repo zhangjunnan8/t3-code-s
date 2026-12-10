@@ -592,7 +592,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
-      assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", "com.t3tools.T3Code");
+      assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", "top.xinytech.t3codes");
+      assert.equal(linux.appId, "top.xinytech.t3codes");
+      assert.equal(linux.productName, "T3 Code S");
+      assert.match(linux.artifactName, /^T3-Code-S-/);
     }),
   );
 
@@ -1622,7 +1625,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "top.xinytech.homecluster.sessionslab",
+      appId: "top.xinytech.t3codes",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -1647,7 +1650,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ]);
     assert.include(
       entitlements,
-      "<string>ABC1234567.top.xinytech.homecluster.sessionslab</string>",
+      "<string>ABC1234567.top.xinytech.t3codes</string>",
     );
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
@@ -1663,7 +1666,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   });
 
   it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
-    const configuration = { appId: "top.xinytech.homecluster.sessionslab", teamId: "ABC1234567" };
+    const configuration = { appId: "top.xinytech.t3codes", teamId: "ABC1234567" };
     const profile = (entitlements: string, outside = "") =>
       `0\x82\x1f\x9a\x06\t*\x86H<?xml version="1.0"?><plist version="1.0"><dict>${outside}<key>Entitlements</key><dict>${entitlements}</dict></dict></plist>\x00\x01`;
     const teamWildcardGroups = `<key>keychain-access-groups</key>
@@ -1705,7 +1708,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         configuration,
       ),
       {
-        touchIdKeychainAccessGroup: "ABC1234567.top.xinytech.homecluster.sessionslab.webauthn",
+        touchIdKeychainAccessGroup: "ABC1234567.top.xinytech.t3codes.webauthn",
         browserPasskeys: true,
       },
     );
@@ -1721,7 +1724,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
     assert.match(
       entitlements,
-      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.top\.xinytech\.homecluster\.sessionslab\.webauthn<\/string>\s*<\/array>/u,
+      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.top\.xinytech\.t3codes\.webauthn<\/string>\s*<\/array>/u,
     );
     assert.match(
       entitlements,

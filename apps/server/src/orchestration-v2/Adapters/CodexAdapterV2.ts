@@ -9705,7 +9705,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               ),
           ),
-          // HomeCluster: Codex removes the rollout, its state rows and indexes for this thread.
+          // T3 Code S: Codex removes the rollout, its state rows and indexes for this thread.
           deleteNativeThread: Effect.fn("CodexAdapterV2.deleteNativeThread")(
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.providerThread);

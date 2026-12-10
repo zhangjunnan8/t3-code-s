@@ -49,7 +49,7 @@ import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { forkParked, forkParkedFiber } from "./serverActivation.ts";
-import * as HomeclusterEntry from "./homecluster/entry.ts";
+import * as T3CodeSEntry from "./t3-code-s/entry.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -630,10 +630,10 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         : importPendingTranscripts
     ).pipe(forkParked);
 
-    // HomeCluster: pick up turns added to Codex sessions while this server was not running.
+    // T3 Code S: pick up turns added to Codex sessions while this server was not running.
     yield* runStartupPhase(
-      "homecluster.codex-history-sync",
-      HomeclusterEntry.startupHistorySync,
+      "t3-code-s.codex-history-sync",
+      T3CodeSEntry.startupHistorySync,
     ).pipe(forkParked);
 
     yield* forkParked(

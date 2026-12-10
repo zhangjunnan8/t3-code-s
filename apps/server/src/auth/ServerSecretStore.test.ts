@@ -272,4 +272,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       assert.equal((error.cause as PlatformError.PlatformError).reason._tag, "PermissionDenied");
     }).pipe(Effect.provide(layerRenameFailureSecretStore())),
   );
+
+  it.effect("keeps the two Relay accounts separate while opening existing provider secrets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const official = new TextEncoder().encode("official");
+      const selfHosted = new TextEncoder().encode("self-hosted");
+      const cloudName = "cloud-cli-oauth-token";
+      const existing = store.directory + "/" + cloudName + ".bin";
+      yield* fs.writeFile(existing, official);
+      yield* fs.writeFile(store.directory + "/provider-credential.bin", official);
+      assert.isTrue(Option.isNone(yield* store.get(cloudName)));
+      assert.deepEqual(Array.from(Option.getOrThrow(yield* store.get("provider-credential"))), Array.from(official));
+      yield* store.set(cloudName, selfHosted);
+      assert.deepEqual(Array.from(Option.getOrThrow(yield* store.get(cloudName))), Array.from(selfHosted));
+      yield* store.remove(cloudName);
+      assert.deepEqual(Array.from(yield* fs.readFile(existing)), Array.from(official));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
 });

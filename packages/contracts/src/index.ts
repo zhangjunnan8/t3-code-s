@@ -79,4 +79,4 @@ export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
-export * from "./homecluster.ts";
+export * from "./t3-code-s.ts";

@@ -123,25 +123,25 @@ describe("DesktopClerk", () => {
       name: "packaged macOS",
       isDevelopment: false,
       platform: "darwin" as const,
-      userData: "/tmp/app-data/homecluster-sessions-lab",
+      userData: "/tmp/app-data/t3-code-s",
     },
     {
       name: "packaged Linux",
       isDevelopment: false,
       platform: "linux" as const,
-      userData: "/tmp/app-data/homecluster-sessions-lab",
+      userData: "/tmp/app-data/t3-code-s",
     },
     {
       name: "packaged Windows",
       isDevelopment: false,
       platform: "win32" as const,
-      userData: "/tmp/app-data/homecluster-sessions-lab",
+      userData: "/tmp/app-data/t3-code-s",
     },
     {
       name: "development",
       isDevelopment: true,
       platform: "win32" as const,
-      userData: "/tmp/app-data/homecluster-sessions-lab-dev",
+      userData: "/tmp/app-data/t3-code-s-dev",
     },
   ])(
     "selects the isolated profile before startup can yield to the event loop ($name)",
@@ -296,7 +296,7 @@ describe("DesktopClerk", () => {
 
         assert.isTrue(Exit.hasInterrupts(exit));
         assert.deepEqual(events, [
-          "setPath:userData:/tmp/app-data/homecluster-sessions-lab",
+          "setPath:userData:/tmp/app-data/t3-code-s",
           "requestSingleInstanceLock",
           "quit",
         ]);
@@ -335,16 +335,13 @@ it.effect(
       assert.equal(event.preventDefault.mock.calls.length, 0);
       listeners.get("second-instance")!({}, [
         "t3",
-        "homecluster-connect-lab-dev://app/settings/providers?instanceId=work&code=never-forward",
+        "t3codes-dev://app/settings/providers?instanceId=work&code=never-forward",
       ]);
       yield* Effect.promise(() => revealed.promise);
       assert.deepEqual(loadURL.mock.calls, [
-        ["homecluster-connect-lab-dev://app/settings/providers?instanceId=work"],
+        ["t3codes-dev://app/settings/providers?instanceId=work"],
       ]);
-      listeners.get("open-url")!(
-        event,
-        "homecluster-connect-lab-dev://app/welcome#agents:machine-id",
-      );
+      listeners.get("open-url")!(event, "t3codes-dev://app/welcome#agents:machine-id");
       assert.equal(event.preventDefault.mock.calls.length, 1);
     }).pipe(
       Effect.scoped,

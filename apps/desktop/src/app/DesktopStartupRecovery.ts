@@ -1,4 +1,5 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import { T3_CODE_S_RELEASES_URL } from "@t3tools/shared/t3CodeSUpdates";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -20,7 +21,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
+const RELEASES_URL = T3_CODE_S_RELEASES_URL;
 const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
@@ -31,8 +32,18 @@ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger(
 
 export type StartupRecoveryOffer =
   | { readonly _tag: "Checking" }
-  | { readonly _tag: "Update"; readonly version: string }
-  | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
+  | {
+      readonly _tag: "Update";
+      readonly version: string;
+      readonly manualDmg?: boolean;
+      readonly downloaded?: boolean;
+    }
+  | {
+      readonly _tag: "Downloading";
+      readonly version: string;
+      readonly percent: number | null;
+      readonly manualDmg?: boolean;
+    }
   | { readonly _tag: "Reinstall"; readonly version: string }
   | { readonly _tag: "Releases" }
   | { readonly _tag: "ManagedPolicy" };
@@ -51,13 +62,20 @@ export function resolveStartupRecoveryOffer(
       _tag: "Downloading",
       version: update.availableVersion,
       percent: update.downloadPercent,
+      ...(update.installationMode === "manual-dmg" ? { manualDmg: true } : {}),
     };
   }
   const updateVersion =
     update.downloadedVersion ?? (update.status === "available" ? update.availableVersion : null);
   // A version that already failed to apply here would loop through install and relaunch.
   if (updateVersion !== null && updateVersion !== update.notAppliedVersion) {
-    return { _tag: "Update", version: updateVersion };
+    return {
+      _tag: "Update",
+      version: updateVersion,
+      ...(update.installationMode === "manual-dmg"
+        ? { manualDmg: true, downloaded: update.downloadedVersion !== null }
+        : {}),
+    };
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (managedPolicy) return { _tag: "ManagedPolicy" };
@@ -85,6 +103,15 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
     case "Checking":
       return { text: m(msg("Checking for a newer version…")), action: "" };
     case "Update":
+      if (offer.manualDmg)
+        return {
+          text: m(msg("The DMG will be saved to Downloads for manual installation.")),
+          action: actionLink(
+            "update",
+            offer.downloaded ? m(msg("Show in Downloads")) : m(msg("Download DMG")),
+            true,
+          ),
+        };
       return {
         text: m(msg("Version {version} is available. It can contain a fix."), {
           version: offer.version,
@@ -96,15 +123,22 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
         ),
       };
     case "Downloading":
+      if (offer.manualDmg)
+        return {
+          text: m(
+            msg("The DMG is downloading. Install it manually from Downloads when it is ready."),
+          ),
+          action: "",
+        };
       return {
         text:
           offer.percent === null
-            ? m(msg("Downloading {version}. T3 Code restarts when the download is done."), {
+            ? m(msg("Downloading {version}. T3 Code S restarts when the download is done."), {
                 version: offer.version,
               })
             : m(
                 msg(
-                  "Downloading {version} ({percent}%). T3 Code restarts when the download is done.",
+                  "Downloading {version} ({percent}%). T3 Code S restarts when the download is done.",
                 ),
                 { version: offer.version, percent: String(Math.floor(offer.percent / 10) * 10) },
               ),
@@ -133,7 +167,7 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return {
         text: m(
           msg(
-            "Your organization's managed policy stopped T3 Code from starting. Send the details below to your IT administrator.",
+            "Your organization's managed policy stopped T3 Code S from starting. Send the details below to your IT administrator.",
           ),
         ),
         action: "",
@@ -149,7 +183,7 @@ function buildStartupRecoveryHtml(input: {
 }): string {
   const offer = describeOffer(input.offer);
   const output = input.failure.output.trim();
-  const title = escapeHtml(m(msg("T3 Code could not start")));
+  const title = escapeHtml(m(msg("T3 Code S could not start")));
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${title}</title><style>
 :root{color-scheme:light dark;--bg:#fff;--fg:#111;--muted:#666;--line:#ddd;--code:#f4f4f4}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff;--muted:#999;--line:#333;--code:#111}}
@@ -166,7 +200,7 @@ pre{flex:1;min-height:60px;margin:0;overflow:auto;background:var(--code);border:
 <p>${escapeHtml(offer.text)}</p>
 <div class="actions">${offer.action}${actionLink("copy", m(msg("Copy details")))}${actionLink("quit", m(msg("Quit", { $context: "button, quits the app" })))}</div>
 <pre>${escapeHtml(output.length > 0 ? output : m(msg("The server wrote no output.")))}</pre>
-<p class="muted">${escapeHtml(m(msg("Version {version}. T3 Code tries again in the background. Logs: {logDir}"), { version: input.appVersion, logDir: input.logDir }))}</p>
+<p class="muted">${escapeHtml(m(msg("Version {version}. T3 Code S tries again in the background. Logs: {logDir}"), { version: input.appVersion, logDir: input.logDir }))}</p>
 </body></html>`;
 }
 
@@ -267,7 +301,7 @@ export const listen: Effect.Effect<
         const failure = yield* Ref.get(failureRef);
         if (Option.isNone(failure)) return;
         yield* electronShell.copyText(
-          `T3 Code ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
+          `T3 Code S ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
         );
         return;
       }
@@ -302,7 +336,7 @@ export const listen: Effect.Effect<
           minWidth: 420,
           minHeight: 320,
           show: false,
-          title: m(msg("T3 Code could not start")),
+          title: m(msg("T3 Code S could not start")),
           autoHideMenuBar: true,
           backgroundColor: shouldUseDarkColors ? "#000000" : "#ffffff",
           webPreferences: {

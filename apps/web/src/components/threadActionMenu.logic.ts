@@ -119,7 +119,7 @@ export interface ThreadActionMenuState {
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
   readonly supports: {
-    readonly homeclusterSessions?: boolean;
+    readonly t3CodeSSessions?: boolean;
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
@@ -336,7 +336,7 @@ export function buildThreadActionMenuItems(
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],
     },
-    ...(state.supports.homeclusterSessions
+    ...(state.supports.t3CodeSSessions
       ? [
           {
             id: "sync-codex" as const,
@@ -356,13 +356,13 @@ export function buildThreadActionMenuItems(
     },
     {
       id: "delete",
-      label: state.supports.homeclusterSessions
+      label: state.supports.t3CodeSSessions
         ? resolve(msg("Delete from T3"))
         : resolve(msg("Delete", { $context: "verb, delete the thread" })),
       destructive: true,
-      icon: state.supports.homeclusterSessions ? "list-minus" : "trash",
+      icon: state.supports.t3CodeSSessions ? "list-minus" : "trash",
     },
-    ...(state.supports.homeclusterSessions
+    ...(state.supports.t3CodeSSessions
       ? [
           {
             id: "purge-native" as const,

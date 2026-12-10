@@ -5,12 +5,10 @@ import { useGT } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { purge, purgeTarget, refreshEnvironment, refreshTargets } from "~/state/homecluster";
+import { purge, purgeTarget, refreshEnvironment, refreshTargets } from "~/state/t3-code-s";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import {
   Dialog,
   DialogPopup,
@@ -99,18 +97,19 @@ export function SessionToolsHost() {
 function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }) {
   const gt = useGT();
   const run = useAtomCommand(purge, { reportFailure: false });
-  const [title, setTitle] = useState("");
+  const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const close = () => appAtomRegistry.set(purgeTarget, null);
   const submit = async () => {
-    if (busy || title !== target.title) return;
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError("");
     await (async () => {
       const result = await run({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId, confirmedTitle: title },
+        input: { threadId: target.threadId, confirmedTitle: target.title },
       });
       if (result._tag === "Failure") {
         setError(String(squashAtomCommandFailure(result)));
@@ -142,6 +141,7 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
       });
       close();
     })().finally(() => {
+      submitting.current = false;
       setBusy(false);
     });
   };
@@ -165,14 +165,6 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
           <p className="mb-3 break-words rounded-md border bg-muted/40 px-3 py-2 text-sm font-medium">
             {target.title}
           </p>
-          <Label htmlFor="confirm-thread-title">{gt("Type the thread title to confirm")}</Label>
-          <Input
-            id="confirm-thread-title"
-            value={title}
-            autoComplete="off"
-            disabled={busy}
-            onChange={(e) => setTitle(e.target.value)}
-          />
           {error ? (
             <p role="alert" className="text-destructive text-sm">
               {error}
@@ -185,7 +177,7 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
           </Button>
           <Button
             variant="destructive"
-            disabled={busy || title !== target.title}
+            disabled={busy}
             onClick={() => void submit()}
           >
             {busy ? gt("Deleting…") : gt("Permanently delete")}

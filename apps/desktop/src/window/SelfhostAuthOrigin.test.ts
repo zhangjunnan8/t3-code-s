@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { stripDesktopOriginHeaders } from "./RemoteRequestHeaders.ts";
 
 const policy = {
-  desktopOrigin: "homecluster-connect-lab://app",
+  desktopOrigin: "t3codes://app",
   mainWebContentsId: 42,
   isDevelopment: false,
   selfhostAuthOrigin: "https://auth.example.invalid",

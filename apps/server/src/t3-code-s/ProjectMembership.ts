@@ -6,16 +6,22 @@ import * as NodeSqlite from "node:sqlite";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 
 export type Membership = { roots: readonly string[]; conflict: boolean };
-const record = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 
 export function localPath(value: string) {
   return value.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, "");
 }
 export const comparablePath = (value: string) =>
   normalizeProjectPathForComparison(localPath(value));
+
+export function resolveProjectRoot(membership: Membership, workingDirectoryChanged: boolean) {
+  if (membership.conflict || membership.roots.length > 1) return { conflict: true };
+  const root = membership.roots[0];
+  // A historical cwd alone cannot override the project the user selected in T3.
+  return root ? { root, conflict: false } : { conflict: workingDirectoryChanged };
+}
 
 function rolloutHome(file: string | null) {
   if (!file || !NodePath.isAbsolute(file) || /^[\\/]{2}/.test(localPath(file))) return null;
@@ -28,26 +34,57 @@ function rolloutHome(file: string | null) {
   return null;
 }
 
-async function readCatalog(home: string) {
-  let ui: Record<string, unknown> = {};
+async function fileExists(file: string) {
   try {
-    ui = record(
-      JSON.parse(await NodeFSP.readFile(NodePath.join(home, ".codex-global-state.json"), "utf8")),
-    );
+    await NodeFSP.access(file);
+    return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
   }
+}
+
+async function readDesktopProjects(home: string): Promise<Record<string, unknown>> {
+  const sqliteFile = NodePath.join(home, ".codex-global-state.sqlite");
+  if (!(await fileExists(sqliteFile))) {
+    try {
+      return record(
+        JSON.parse(await NodeFSP.readFile(NodePath.join(home, ".codex-global-state.json"), "utf8")),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw error;
+    }
+  }
+  // Codex Desktop can leave its old JSON snapshot behind after moving settings to SQLite.
+  const db = new NodeSqlite.DatabaseSync(sqliteFile, { readOnly: true });
+  try {
+    const rows = db
+      .prepare(
+        `SELECT key, value FROM settings WHERE scope = 'global'
+       AND key IN ('thread-project-assignments', 'local-projects', 'projectless-thread-ids')`,
+      )
+      .all();
+    const settings: Record<string, unknown> = {};
+    for (const row of rows) {
+      if (typeof row.key !== "string" || typeof row.value !== "string")
+        throw new Error("Invalid Codex desktop project setting");
+      const value: unknown = JSON.parse(row.value);
+      if (row.key === "projectless-thread-ids" ? !Array.isArray(value) : !isRecord(value))
+        throw new Error(`Invalid Codex desktop setting: ${row.key}`);
+      settings[row.key] = value;
+    }
+    return settings;
+  } finally {
+    db.close();
+  }
+}
+
+async function readCatalog(home: string) {
+  const ui = await readDesktopProjects(home);
   const native = new Map<string, string[]>();
   const dbFile = NodePath.join(home, "state_5.sqlite");
-  if (
-    await NodeFSP.stat(dbFile).then(
-      () => true,
-      (e) => {
-        if (e.code === "ENOENT") return false;
-        throw e;
-      },
-    )
-  ) {
+  if (await fileExists(dbFile)) {
     const db = new NodeSqlite.DatabaseSync(dbFile, { readOnly: true });
     try {
       if (db.prepare("SELECT name FROM sqlite_master WHERE name = 'project_roots'").get()) {

@@ -1,10 +1,10 @@
 /** Permanently remove the bound provider sessions before deleting their T3 conversation. */
 import {
   CommandId,
-  HomeclusterPurgeError,
-  type HomeclusterPurgeThreadInput,
-  type HomeclusterPurgeThreadResult,
-  type HomeclusterPurgedNativeThread,
+  T3CodeSPurgeError,
+  type T3CodeSPurgeThreadInput,
+  type T3CodeSPurgeThreadResult,
+  type T3CodeSPurgedNativeThread,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
@@ -22,7 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 
-const isPurgeError = Schema.is(HomeclusterPurgeError);
+const isPurgeError = Schema.is(T3CodeSPurgeError);
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 /** Codex keeps one writer per session; a session T3 just released can take a moment to close. */
 const DELETE_ATTEMPTS = 8;
@@ -51,7 +51,7 @@ const make = Effect.gen(function* () {
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
 
-  const prepare = Effect.fn("HomeclusterThreadPurge.prepare")(function* (
+  const prepare = Effect.fn("T3CodeSThreadPurge.prepare")(function* (
     target: NativeTarget,
     ownedNativeIds: ReadonlySet<string>,
   ) {
@@ -110,10 +110,10 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const removeBindings = Effect.fn("HomeclusterThreadPurge.removeBindings")(function* (
+  const removeBindings = Effect.fn("T3CodeSThreadPurge.removeBindings")(function* (
     targets: ReadonlyArray<NativeTarget>,
   ) {
-    const result: HomeclusterPurgedNativeThread[] = targets.map(
+    const result: T3CodeSPurgedNativeThread[] = targets.map(
       ({ providerThread, nativeThreadId }) => ({
         providerInstanceId: providerThread.providerInstanceId,
         nativeThreadId,
@@ -151,12 +151,12 @@ const make = Effect.gen(function* () {
     return result;
   });
 
-  const purgeThread = Effect.fn("HomeclusterThreadPurge.purgeThread")(function* (
-    input: HomeclusterPurgeThreadInput,
+  const purgeThread = Effect.fn("T3CodeSThreadPurge.purgeThread")(function* (
+    input: T3CodeSPurgeThreadInput,
   ) {
     const threadId = input.threadId;
-    const fail = (reason: HomeclusterPurgeError["reason"], detail: string) =>
-      new HomeclusterPurgeError({ threadId, reason, detail });
+    const fail = (reason: T3CodeSPurgeError["reason"], detail: string) =>
+      new T3CodeSPurgeError({ threadId, reason, detail });
     if (!orchestrator.withThreadDeletion)
       return yield* fail("failed", "Thread deletion is unavailable.");
     const locked = yield* orchestrator
@@ -282,7 +282,7 @@ const make = Effect.gen(function* () {
             if (targets.length > 0 && !wasArchived) {
               yield* dispatch("thread.unarchive").pipe(Effect.ignore);
             }
-            yield* Effect.logWarning("homecluster purge kept the thread: a native delete failed", {
+            yield* Effect.logWarning("T3 Code S purge kept the thread: a native delete failed", {
               threadId,
               native,
             });
@@ -293,7 +293,7 @@ const make = Effect.gen(function* () {
                 status: "native_failed",
                 t3Deleted: false,
                 native,
-              } satisfies HomeclusterPurgeThreadResult,
+              } satisfies T3CodeSPurgeThreadResult,
             };
           }
           yield* dispatch("thread.delete").pipe(
@@ -304,7 +304,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-          yield* Effect.logInfo("homecluster purge deleted a thread and its native sessions", {
+          yield* Effect.logInfo("T3 Code S purge deleted a thread and its native sessions", {
             threadId,
             nativeSessions: native.length,
           });
@@ -315,7 +315,7 @@ const make = Effect.gen(function* () {
               status: "purged",
               t3Deleted: true,
               native,
-            } satisfies HomeclusterPurgeThreadResult,
+            } satisfies T3CodeSPurgeThreadResult,
           };
         }),
       )
@@ -347,11 +347,11 @@ const make = Effect.gen(function* () {
   return { purgeThread };
 });
 
-export type HomeclusterThreadPurgeShape = Effect.Success<typeof make>;
+export type T3CodeSThreadPurgeShape = Effect.Success<typeof make>;
 
-export class HomeclusterThreadPurge extends Context.Service<
-  HomeclusterThreadPurge,
-  HomeclusterThreadPurgeShape
->()("t3/homecluster/ThreadPurge/HomeclusterThreadPurge") {}
+export class T3CodeSThreadPurge extends Context.Service<
+  T3CodeSThreadPurge,
+  T3CodeSThreadPurgeShape
+>()("t3/t3-code-s/ThreadPurge/T3CodeSThreadPurge") {}
 
-export const layer = Layer.effect(HomeclusterThreadPurge, make);
+export const layer = Layer.effect(T3CodeSThreadPurge, make);

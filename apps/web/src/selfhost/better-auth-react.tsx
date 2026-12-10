@@ -1,5 +1,5 @@
 import { I18nProvider } from "~/i18n/I18nProvider";
-import lab from "../../../../homecluster.config.json" with { type: "json" };
+import product from "../../../../t3-code-s.config.json" with { type: "json" };
 import {
   Children,
   isValidElement,
@@ -30,11 +30,11 @@ import {
 } from "../components/ui/dialog";
 
 const account = createAccountClient({
-  issuer: lab.issuer,
-  clientId: lab.clientId,
-  resource: lab.relay,
+  issuer: product.issuer,
+  clientId: product.clientId,
+  resource: product.relay,
 });
-const environments = createEnvironmentClient({ account, resource: lab.relay });
+const environments = createEnvironmentClient({ account, resource: product.relay });
 
 function CloudBindings() {
   const gt = useGT();
@@ -161,7 +161,7 @@ const clerk = {
     listener: (value: { client: { id: string }; user: { id: string } | null | undefined }) => void,
   ) {
     const update = () =>
-      listener({ client: { id: "homecluster-better-auth" }, user: account.getSnapshot().user });
+      listener({ client: { id: "t3codes-better-auth" }, user: account.getSnapshot().user });
     update();
     return account.subscribe(update);
   },
@@ -259,7 +259,7 @@ function AccountDialog() {
           <DialogTitle>
             {kind === "login" ? gt("Sign in to your server") : gt("Self-hosted account")}
           </DialogTitle>
-          <DialogDescription>{new URL(lab.issuer).hostname}</DialogDescription>
+          <DialogDescription>{new URL(product.issuer).hostname}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {kind === "login" ? (

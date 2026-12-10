@@ -6,7 +6,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import lab from "../homecluster.config.json" with { type: "json" };
+import product from "../t3-code-s.config.json" with { type: "json" };
 import rootPackage from "../package.json" with { type: "json" };
 import desktopPackage from "../apps/desktop/package.json" with { type: "json" };
 
@@ -20,7 +20,7 @@ NodeAssert.equal(
 const [runtimePath, outPath, option] = process.argv.slice(2);
 NodeAssert.ok(
   runtimePath && outPath && (!option || option === "--skip-build"),
-  "Usage: node scripts/build-homecluster-windows.mjs <matching win-unpacked> <new output folder> [--skip-build]",
+  "Usage: node scripts/build-t3-code-s-windows.mjs <matching win-unpacked> <new output folder> [--skip-build]",
 );
 const root = NodeURL.fileURLToPath(new URL("../", import.meta.url));
 const template = await NodeFSP.realpath(runtimePath);
@@ -44,8 +44,12 @@ const rcedit = windowsRequire.resolve("electron-winstaller/vendor/rcedit.exe");
 const windowsIcon = NodePath.join(root, "assets/prod/t3-black-windows.ico");
 const pngIcon = NodePath.join(root, "assets/prod/black-universal-1024.png");
 // The package.json version lags the actual upstream snapshot; record its nearest release.
-const releaseVersion = "0.1.14-nightly.20261130.5465-s.1";
-const windowsVersion = "0.1.14.1";
+const releaseVersion = product.windowsVersion;
+NodeAssert.match(releaseVersion, /^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-s\.\d+$/);
+const windowsVersion = releaseVersion.replace(/(?:-nightly\.\d{8}\.\d+)?-s\./, ".");
+const gitOutput = (...args) =>
+  NodeChildProcess.execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true }).trim();
+const sourceCommit = gitOutput("status", "--porcelain") ? undefined : gitOutput("rev-parse", "--short", "HEAD");
 const sourceAsar = (name) => NodePath.join(template, "resources", name + ".asar");
 const metadata = JSON.parse(asar.extractFile(sourceAsar("app"), "package.json"));
 NodeAssert.ok(
@@ -59,6 +63,7 @@ NodeAssert.equal(shells.length, 1, "Expected one portable Electron executable");
 const vp = NodePath.join(root, "node_modules/vite-plus/bin/vp");
 const env = {
   ...process.env,
+  APP_VERSION: releaseVersion,
   PATH: NodePath.dirname(process.execPath) + ";" + process.env.PATH,
   DO_NOT_TRACK: "1",
   T3CODE_WEB_SOURCEMAP: "0",
@@ -84,7 +89,7 @@ for (const required of [
   await NodeFSP.realpath(NodePath.join(root, "apps", required));
 }
 const stage = await NodeFSP.realpath(
-  await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hc-sessions-package-")),
+  await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-code-s-package-")),
 );
 const resources = NodePath.join(stage, "output", "resources");
 await NodeFSP.mkdir(resources, { recursive: true });
@@ -110,15 +115,12 @@ try {
       await NodeFSP.copyFile(windowsIcon, NodePath.join(icons, "icon.ico"));
       await NodeFSP.copyFile(pngIcon, NodePath.join(icons, "icon.png"));
       Object.assign(metadata, {
-        name: lab.packageName,
-        productName: lab.name,
-        author: "HomeCluster",
+        name: product.packageName,
+        productName: product.name,
+        author: "T3 Code S",
         version: releaseVersion,
-        description: lab.name,
-        t3codeCommitHash: NodeChildProcess.execFileSync("git", ["rev-parse", "--short", "HEAD"], {
-          cwd: root,
-          encoding: "utf8",
-        }).trim(),
+        description: product.name,
+        t3codeCommitHash: sourceCommit,
       });
       await NodeFSP.writeFile(
         NodePath.join(tree, "package.json"),
@@ -144,7 +146,7 @@ try {
     if (await NodeFSP.realpath(dir).catch(() => null))
       await NodeFSP.cp(dir, NodePath.join(resources, name), { recursive: true });
   }
-  const executable = lab.name + ".exe";
+  const executable = product.name + ".exe";
   const shellPath = NodePath.join(stage, "output", executable);
   await NodeFSP.copyFile(NodePath.join(template, shells[0]), shellPath);
   NodeChildProcess.execFileSync(
@@ -155,10 +157,10 @@ try {
       windowsIcon,
       "--set-version-string",
       "ProductName",
-      lab.name,
+      product.name,
       "--set-version-string",
       "FileDescription",
-      lab.name,
+      product.name,
       "--set-version-string",
       "InternalName",
       executable,
@@ -197,11 +199,11 @@ try {
       force: false,
     });
   }
-  console.log(NodePath.join(output, lab.name + ".exe"));
+  console.log(NodePath.join(output, product.name + ".exe"));
 } finally {
   NodeAssert.ok(
     inside(await NodeFSP.realpath(NodeOS.tmpdir()), stage) &&
-      NodePath.basename(stage).startsWith("hc-sessions-package-"),
+      NodePath.basename(stage).startsWith("t3-code-s-package-"),
   );
   await NodeFSP.rm(stage, { recursive: true });
 }

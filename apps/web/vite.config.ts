@@ -1,5 +1,5 @@
 import * as NodeURL from "node:url";
-import lab from "../../homecluster.config.json" with { type: "json" };
+import product from "../../t3-code-s.config.json" with { type: "json" };
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -25,13 +25,13 @@ import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.lo
 const repoEnv = loadRepoEnv({
   baseEnv: {
     ...process.env,
-    VITE_T3CODE_RELAY_URL: lab.relay,
-    T3CODE_RELAY_URL: lab.relay,
-    VITE_HOSTED_APP_URL: lab.hostedAppUrl,
+    VITE_T3CODE_RELAY_URL: product.relay,
+    T3CODE_RELAY_URL: product.relay,
+    VITE_HOSTED_APP_URL: product.hostedAppUrl,
     VITE_CLERK_PUBLISHABLE_KEY:
-      "pk_test_" + Buffer.from(new URL(lab.relay).hostname + "$").toString("base64"),
+      "pk_test_" + Buffer.from(new URL(product.relay).hostname + "$").toString("base64"),
     VITE_CLERK_JWT_TEMPLATE: "selfhost",
-    VITE_CLERK_CLI_OAUTH_CLIENT_ID: lab.clientId,
+    VITE_CLERK_CLI_OAUTH_CLIENT_ID: product.clientId,
   },
 });
 Object.assign(process.env, repoEnv);
@@ -280,7 +280,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: lab.name, stageLabel });
+      const title = formatAppDisplayName({ baseName: product.name, stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };

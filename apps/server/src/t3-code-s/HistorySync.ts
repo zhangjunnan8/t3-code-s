@@ -1,15 +1,15 @@
 /**
- * HomeCluster: bring T3 threads up to date with turns added to their Codex sessions elsewhere
+ * T3 Code S: bring T3 threads up to date with turns added to their Codex sessions elsewhere
  * (Codex CLI, the Codex app, another T3). Runs at server start and on request from the UI.
  *
  * Reads use Codex `thread/read`, which does not take the session's writer lock, so a sync never
  * blocks Codex. Writes hold the thread's command lock, like every other thread mutation.
  */
 import {
-  HomeclusterSyncError,
-  type HomeclusterSyncThreadResult,
-  type HomeclusterSyncThreadsInput,
-  type HomeclusterSyncThreadsResult,
+  T3CodeSSyncError,
+  type T3CodeSSyncThreadResult,
+  type T3CodeSSyncThreadsInput,
+  type T3CodeSSyncThreadsResult,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type ProviderInstanceId,
@@ -20,6 +20,7 @@ import {
   localPath,
   createMembershipReader,
   directoryExists,
+  resolveProjectRoot,
 } from "./ProjectMembership.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
@@ -43,7 +44,7 @@ import {
 
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const READ_TIMEOUT = "2 minutes";
-const isSyncError = Schema.is(HomeclusterSyncError);
+const isSyncError = Schema.is(T3CodeSSyncError);
 
 const describe = (cause: unknown): string => {
   if (cause instanceof Error && cause.message) return cause.message;
@@ -60,7 +61,7 @@ interface SyncCandidate {
   readonly cwd: string | null;
 }
 
-type SyncSkipReason = NonNullable<HomeclusterSyncThreadResult["reason"]>;
+type SyncSkipReason = NonNullable<T3CodeSSyncThreadResult["reason"]>;
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -73,7 +74,7 @@ const make = Effect.gen(function* () {
   const loadRecords = (threadId: ThreadId) =>
     orchestrator.getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"]);
 
-  const skipped = (threadId: ThreadId, reason: SyncSkipReason): HomeclusterSyncThreadResult => ({
+  const skipped = (threadId: ThreadId, reason: SyncSkipReason): T3CodeSSyncThreadResult => ({
     threadId,
     status: "skipped",
     importedTurns: 0,
@@ -81,7 +82,7 @@ const make = Effect.gen(function* () {
   });
 
   /** A thread that is Codex-bound, idle and not deleted; otherwise why it is skipped. */
-  const candidateFor = Effect.fn("HomeclusterHistorySync.candidateFor")(function* (
+  const candidateFor = Effect.fn("T3CodeSHistorySync.candidateFor")(function* (
     threadId: ThreadId,
   ) {
     const records = yield* loadRecords(threadId);
@@ -104,10 +105,10 @@ const make = Effect.gen(function* () {
   });
 
   /** One Codex app-server per provider instance; `thread/read` names the thread per call. */
-  const withReader = Effect.fn("HomeclusterHistorySync.withReader")(function* <A, E, R>(
+  const withReader = Effect.fn("T3CodeSHistorySync.withReader")(function* <A, E, R>(
     first: SyncCandidate,
     use: (
-      read: (candidate: SyncCandidate) => Effect.Effect<CodexHistoryThread, HomeclusterSyncError>,
+      read: (candidate: SyncCandidate) => Effect.Effect<CodexHistoryThread, T3CodeSSyncError>,
     ) => Effect.Effect<A, E, R>,
   ) {
     return yield* Effect.gen(function* () {
@@ -135,7 +136,7 @@ const make = Effect.gen(function* () {
           Effect.timeout(READ_TIMEOUT),
           Effect.mapError(
             (cause) =>
-              new HomeclusterSyncError({
+              new T3CodeSSyncError({
                 threadId: candidate.thread.id,
                 detail: `Could not read the Codex session: ${describe(cause)}`,
               }),
@@ -144,7 +145,7 @@ const make = Effect.gen(function* () {
             const parsed = parseCodexHistoryThread(snapshot.providerPayload);
             return parsed === null
               ? Effect.fail(
-                  new HomeclusterSyncError({
+                  new T3CodeSSyncError({
                     threadId: candidate.thread.id,
                     detail: "Codex returned no readable thread.",
                   }),
@@ -158,7 +159,7 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) =>
         isSyncError(cause)
           ? cause
-          : new HomeclusterSyncError({
+          : new T3CodeSSyncError({
               threadId: first.thread.id,
               detail: `Could not open the Codex provider: ${describe(cause)}`,
             }),
@@ -185,7 +186,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const threadId = candidate.thread.id;
           const relocation = relocationOf(candidate, codexThread);
-          const withRelocation = (result: HomeclusterSyncThreadResult) =>
+          const withRelocation = (result: T3CodeSSyncThreadResult) =>
             relocation === undefined ? result : { ...result, relocation };
           const current = yield* loadRecords(threadId);
           if (current.thread.deletedAt !== null)
@@ -215,10 +216,11 @@ const make = Effect.gen(function* () {
               conflict: true,
             })),
           );
-          const root = facts.roots[0] ?? codexThread.cwd;
+          const assignment = resolveProjectRoot(facts, Boolean(relocation));
+          const root = assignment.root;
           const normalizedCwd = codexThread.cwd && comparablePath(codexThread.cwd);
           let projectChanged = false;
-          let projectConflict = facts.conflict || facts.roots.length > 1;
+          let projectConflict = assignment.conflict;
           if (!projectConflict && root && normalizedCwd) {
             const exists = yield* Effect.promise(() => directoryExists(root));
             const target = exists
@@ -256,7 +258,7 @@ const make = Effect.gen(function* () {
               projectConflict = !exists || Boolean(relocation) || facts.roots.length > 0;
             }
           }
-          const report = (result: HomeclusterSyncThreadResult): HomeclusterSyncThreadResult => ({
+          const report = (result: T3CodeSSyncThreadResult): T3CodeSSyncThreadResult => ({
             ...withRelocation(result),
             projectChanged,
             projectConflict,
@@ -292,7 +294,7 @@ const make = Effect.gen(function* () {
             return report(skipped(threadId, "provider_active"));
           }
           if (plan.kind === "diverged") {
-            yield* Effect.logWarning("homecluster history sync skipped a diverged thread", {
+            yield* Effect.logWarning("T3 Code S history sync skipped a diverged thread", {
               threadId,
               detail: plan.detail,
             });
@@ -318,7 +320,7 @@ const make = Effect.gen(function* () {
             unlessNativeThreadOwned: providerThread,
           });
           if (stored.length === 0) return report(skipped(threadId, "no_native_thread"));
-          yield* Effect.logInfo("homecluster history sync imported Codex turns", {
+          yield* Effect.logInfo("T3 Code S history sync imported Codex turns", {
             threadId,
             importedTurns: plan.turns.length,
           });
@@ -329,7 +331,7 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) =>
           isSyncError(cause)
             ? cause
-            : new HomeclusterSyncError({
+            : new T3CodeSSyncError({
                 threadId: candidate.thread.id,
                 detail: `Could not save the synced turns: ${describe(cause)}`,
               }),
@@ -339,12 +341,12 @@ const make = Effect.gen(function* () {
   const toSyncError = (threadId: ThreadId | undefined) => (cause: unknown) =>
     isSyncError(cause)
       ? cause
-      : new HomeclusterSyncError({
+      : new T3CodeSSyncError({
           ...(threadId === undefined ? {} : { threadId }),
           detail: describe(cause),
         });
 
-  const syncThread = Effect.fn("HomeclusterHistorySync.syncThread")(function* (input: {
+  const syncThread = Effect.fn("T3CodeSHistorySync.syncThread")(function* (input: {
     readonly threadId: ThreadId;
   }) {
     const candidate = yield* candidateFor(input.threadId).pipe(
@@ -356,8 +358,8 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const syncThreads = Effect.fn("HomeclusterHistorySync.syncThreads")(function* (
-    input: HomeclusterSyncThreadsInput = {},
+  const syncThreads = Effect.fn("T3CodeSHistorySync.syncThreads")(function* (
+    input: T3CodeSSyncThreadsInput = {},
   ) {
     const entries = yield* orchestrator
       .listActiveThreads(input.projectId)
@@ -411,7 +413,7 @@ const make = Effect.gen(function* () {
                 }),
               ),
               Effect.catch((error) =>
-                Effect.logWarning("homecluster history sync failed for a thread", {
+                Effect.logWarning("T3 Code S history sync failed for a thread", {
                   threadId: candidate.thread.id,
                   detail: error.detail,
                 }).pipe(Effect.andThen(Effect.sync(() => (result.failed += 1)))),
@@ -422,23 +424,23 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.result);
       if (opened._tag === "Failure") {
         result.failed += candidates.length;
-        yield* Effect.logWarning("homecluster history sync could not open a provider", {
+        yield* Effect.logWarning("T3 Code S history sync could not open a provider", {
           providerInstanceId: first.providerThread.providerInstanceId,
           detail: opened.failure.detail,
         });
       }
     }
-    return result satisfies HomeclusterSyncThreadsResult;
+    return result satisfies T3CodeSSyncThreadsResult;
   });
 
   return { syncThread, syncThreads };
 });
 
-export type HomeclusterHistorySyncShape = Effect.Success<typeof make>;
+export type T3CodeSHistorySyncShape = Effect.Success<typeof make>;
 
-export class HomeclusterHistorySync extends Context.Service<
-  HomeclusterHistorySync,
-  HomeclusterHistorySyncShape
->()("t3/homecluster/HistorySync/HomeclusterHistorySync") {}
+export class T3CodeSHistorySync extends Context.Service<
+  T3CodeSHistorySync,
+  T3CodeSHistorySyncShape
+>()("t3/t3-code-s/HistorySync/T3CodeSHistorySync") {}
 
-export const layer = Layer.effect(HomeclusterHistorySync, make);
+export const layer = Layer.effect(T3CodeSHistorySync, make);

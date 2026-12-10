@@ -879,7 +879,7 @@ export interface ProviderAdapterV2SessionRuntime {
     input: ProviderAdapterV2ReadThreadSnapshotInput,
   ) => Effect.Effect<ProviderAdapterV2ThreadSnapshot, ProviderAdapterV2Error>;
   /**
-   * HomeCluster: permanently remove the native thread from the provider's own storage, so the
+   * T3 Code S: permanently remove the native thread from the provider's own storage, so the
    * provider's clients can no longer show or resume it. Absent when the provider cannot.
    */
   readonly prepareNativeThreadDeletion?: (input: {

@@ -1,48 +1,21 @@
-import { createPasskeys } from "@clerk/electron/passkeys";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 
-const publicKeyOptions = {
-  allowCredentials: [],
-  challenge: new Uint8Array([1]),
-  rpId: "clerk.t3.codes",
-  timeout: 60_000,
-  userVerification: "preferred" as const,
-};
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
-const stubNativePasskeys = () => {
-  const get = vi.fn().mockResolvedValue({
-    ok: false,
-    error: { code: "cancelled", message: "user cancelled" },
+// Better Auth replaces Clerk in S builds. The SDK's native-passkey bridge is deliberately absent.
+it("does not enable Clerk native passkeys for self-hosted login", async () => {
+  const nativeBridge = vi.fn(() => {
+    throw new Error("Self-hosted login must not access the Clerk native bridge");
   });
-
-  vi.stubGlobal("location", { protocol: "t3code:", hostname: "app" });
-  vi.stubGlobal("window", {
-    PublicKeyCredential: vi.fn(),
-    __clerk_internal_electron_passkeys: {
-      platform: "darwin",
-      electronMajor: 41,
-      get,
-    },
-  });
-
-  return get;
-};
-
-describe("Electron passkeys", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("does not send an autofill request to the native bridge", async () => {
-    const get = stubNativePasskeys();
-    const passkeys = createPasskeys();
-
-    const result = await passkeys.get({
-      publicKeyOptions,
-      conditionalUI: true,
-    });
-
-    expect(get).not.toHaveBeenCalled();
-    expect(result.error).toMatchObject({ code: "passkey_operation_aborted" });
-  });
+  vi.stubGlobal(
+    "window",
+    Object.defineProperty({}, "__clerk_internal_electron_passkeys", {
+      get: nativeBridge,
+    }),
+  );
+  const { passkeys } = await import("@clerk/electron/passkeys");
+  expect(passkeys).toBeUndefined();
+  expect(nativeBridge).not.toHaveBeenCalled();
 });

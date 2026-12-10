@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -8,6 +9,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "./HostProcess.ts";
+import { readT3CodeSManagedPolicy, T3_CODE_S_POLICY_PATH } from "./t3CodeSManagedPolicy.ts";
 
 import {
   MACOS_MANAGED_PREFERENCES_PATH,
@@ -21,6 +23,61 @@ import {
 } from "./managedPolicyFile.ts";
 
 const policy = JSON.stringify({ schemaVersion: 1, organization: "Example Corp" });
+
+it.effect(
+  "separates only our legacy official-update ban from S's policy and preserves all other limits",
+  () =>
+    Effect.gen(function* () {
+      const legacy = {
+        schemaVersion: 1,
+        organization: "HomeCluster private",
+        limits: {
+          telemetry: false,
+          updates: { mode: "off" },
+          providers: { allowedDrivers: ["codex"] },
+        },
+      };
+      const files = { [managedPolicyPath("win32")]: JSON.stringify(legacy) };
+      const resolved = yield* readT3CodeSManagedPolicy("win32", ["codex"]).pipe(
+        Effect.provide(machine(files, {}, {})),
+      );
+      assert.deepEqual(resolved?.document.limits, {
+        telemetry: false,
+        providers: { allowedDrivers: [ProviderDriverKind.make("codex")] },
+      });
+      const official = yield* readManagedPolicy("win32", ["codex"]).pipe(
+        Effect.provide(machine(files, {}, {})),
+      );
+      assert.equal(official?.document.limits?.updates?.mode, "off");
+      const ownPolicy = {
+        ...files,
+        [T3_CODE_S_POLICY_PATH]: JSON.stringify({
+          schemaVersion: 1,
+          organization: "HomeCluster private",
+          limits: { updates: { mode: "off" } },
+        }),
+      };
+      const restricted = yield* readT3CodeSManagedPolicy("win32", ["codex"]).pipe(
+        Effect.provide(machine(ownPolicy, {}, {})),
+      );
+      assert.equal(restricted?.document.limits?.updates?.mode, "off");
+      const other = {
+        [managedPolicyPath("win32")]: JSON.stringify({
+          ...legacy,
+          organization: "Other organization",
+        }),
+      };
+      const kept = yield* readT3CodeSManagedPolicy("win32", ["codex"]).pipe(
+        Effect.provide(machine(other, {}, {})),
+      );
+      assert.equal(kept?.document.limits?.updates?.mode, "off");
+      const invalid = yield* readT3CodeSManagedPolicy("win32", ["codex"]).pipe(
+        Effect.provide(machine({ ...files, [T3_CODE_S_POLICY_PATH]: "{" }, {}, {})),
+        Effect.flip,
+      );
+      assert.equal(invalid._tag, "ManagedPolicyFileError");
+    }),
+);
 
 /** What a command prints and exits with. */
 type Result = { readonly stdout: string; readonly exitCode: number };
@@ -187,7 +244,7 @@ describe("readManagedPolicy", () => {
         }
         assert.include(
           yield* win32({}, new WindowsRegistryError({})),
-          "cannot load its registry reader; reinstall T3 Code",
+          "cannot load its registry reader; reinstall T3 Code S",
         );
         assert.include(
           yield* win32({}, policyKey([{ name: "Policy", type: "other" }])),
@@ -294,14 +351,14 @@ describe("readManagedPolicy", () => {
       // Anything the template does not write fails closed rather than being ignored.
       for (const [registry, reason] of [
         [policyKey([organization, dword("Telemetry", 2)]), "DWORD of 0 or 1"],
-        [policyKey([organization, text("MaxMode", "auto")]), "not a T3 Code policy value"],
-        [policyKey([organization], { Other: { x: 1 } }), "Other is not a T3 Code policy key"],
+        [policyKey([organization, text("MaxMode", "auto")]), "not a T3 Code S policy value"],
+        [policyKey([organization], { Other: { x: 1 } }), "Other is not a T3 Code S policy key"],
         [
           {
             ...policyKey([organization, dword("Clients", 1)], { Clients: { desktop: 1 } }),
             Clients: { values: [dword("desktop", 1)], subkeys: ["Nested"] },
           },
-          "Clients\\Nested is not a T3 Code policy key",
+          "Clients\\Nested is not a T3 Code S policy key",
         ],
         [policyKey([organization, text("Settings", "{")]), "not valid JSON"],
         [policyKey([organization, dword("Clients", 2)]), "DWORD of 0 or 1"],
@@ -318,7 +375,7 @@ describe("readManagedPolicy", () => {
         [policyKey([{ name: "Organization", type: "other" }]), "Organization must be a string"],
         [
           policyKey([text("MaxRuntimeMode", "auto-accept-edits")]),
-          "set the Organization policy whenever another T3 Code policy is set",
+          "set the Organization policy whenever another T3 Code S policy is set",
         ],
       ] as const) {
         assert.include(yield* document(registry), reason);

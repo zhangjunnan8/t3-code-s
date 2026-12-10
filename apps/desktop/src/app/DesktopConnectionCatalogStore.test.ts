@@ -117,8 +117,15 @@ describe("DesktopConnectionCatalogStore", () => {
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
         const catalog = '{"schemaVersion":1,"targets":[]}';
 
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fs = yield* FileSystem.FileSystem;
+        const official = environment.path.join(environment.stateDir, "connection-catalog.json");
+        yield* fs.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fs.writeFileString(official, "official encrypted fixture");
+        assert.deepStrictEqual(yield* store.get, Option.none());
         assert.isTrue(yield* store.set(catalog));
         assert.deepStrictEqual(yield* store.get, Option.some(catalog));
+        assert.equal(yield* fs.readFileString(official), "official encrypted fixture");
       }),
     ),
   );
@@ -258,7 +265,7 @@ describe("DesktopConnectionCatalogStore", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+        const catalogPath = path.join(environment.stateDir, "t3-code-s-connection-catalog.json");
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
         yield* fileSystem.writeFileString(catalogPath, "{not-json");
 
@@ -286,7 +293,7 @@ describe("DesktopConnectionCatalogStore", () => {
         Effect.provide(layerFor(baseDir, true, key)),
       );
       const stateDir = path.join(baseDir, "userdata");
-      const catalogPath = path.join(stateDir, "connection-catalog.json");
+      const catalogPath = path.join(stateDir, "t3-code-s-connection-catalog.json");
       assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
       const original = yield* fileSystem.readFileString(catalogPath);
       yield* Ref.set(key, "regenerated-key");
@@ -328,7 +335,7 @@ describe("DesktopConnectionCatalogStore", () => {
       );
       assert.isTrue(yield* writer.set(emptyCatalog));
       const stateDir = path.join(baseDir, "userdata");
-      const catalogPath = path.join(stateDir, "connection-catalog.json");
+      const catalogPath = path.join(stateDir, "t3-code-s-connection-catalog.json");
       const original = yield* fileSystem.readFileString(catalogPath);
       const readerKey = yield* Ref.make("regenerated-key");
       const preserving = yield* Deferred.make<void>();
@@ -380,7 +387,7 @@ describe("DesktopConnectionCatalogStore", () => {
       const writable = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(layerFor(baseDir, true, key)),
       );
-      const catalogPath = path.join(baseDir, "userdata", "connection-catalog.json");
+      const catalogPath = path.join(baseDir, "userdata", "t3-code-s-connection-catalog.json");
       assert.isTrue(yield* writable.set('{"schemaVersion":1,"targets":[]}'));
       const original = yield* fileSystem.readFileString(catalogPath);
       const writeFailure = (method: string) =>
@@ -449,7 +456,7 @@ describe("DesktopConnectionCatalogStore", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+        const catalogPath = path.join(environment.stateDir, "t3-code-s-connection-catalog.json");
         assert.isTrue(
           yield* store.set(
             '{"schemaVersion":1,"targets":[{"_tag":"FutureConnectionTarget","environmentId":"remote"}],"profiles":[],"credentials":[],"remoteDpopTokens":[],"disabledEnvironmentIds":[]}',
@@ -477,7 +484,7 @@ describe("DesktopConnectionCatalogStore", () => {
         Effect.provide(layerFor(baseDir, true, key)),
       );
       const stateDir = path.join(baseDir, "userdata");
-      const catalogPath = path.join(stateDir, "connection-catalog.json");
+      const catalogPath = path.join(stateDir, "t3-code-s-connection-catalog.json");
       assert.isTrue(yield* store.set(emptyCatalog));
       const original = JSON.stringify(
         JSON.parse(yield* fileSystem.readFileString(catalogPath)),

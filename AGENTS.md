@@ -1,14 +1,16 @@
-# T3 Code
+# T3 Code S
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
-## HomeCluster 修改版的维护
+## T3 Code S 修改版的维护
 
 本地 `main` 仅快进跟随官方 `upstream/main`。每次采用新的官方发布标签或精确提交，从该提交新建 `custom/<官方版本>` 分支，在该分支迁移旧功能、验收并打包。修改分支不合回 `main`。首个修改分支沿用 `homecluster`。
 
 升级时用旧基线和旧发行标签提取改动，核对官方两版之间的接口变化，再将新分支与新基线对比。当前两台 Windows 使用 T3 Code S r4，可直接比较 `homecluster/base-r4` 和 `homecluster/r4-s3`。原版 r4 构建仍可从 `homecluster/r4` 复现。具体命令、隔离包验收及打标签步骤见[维护说明](docs/operations/homecluster-sessions.md)。
+
+T3 Code S 的桌面应用 ID、协议、Electron 配置和自建 Relay 凭据独立。项目、会话、绑定、工作树及文件使用原版的 `T3CODE_HOME`（默认 `~/.t3`）。启动器继承用户已有的 CLI 环境。验收采用临时 `T3CODE_HOME` 和提供商目录，在 Windows 对 Codex 测试还要显式设置临时 `CODEX_HOME`。
 
 ## What makes T3 Code special?
 

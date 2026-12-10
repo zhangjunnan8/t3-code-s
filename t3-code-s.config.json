@@ -1,0 +1,20 @@
+{
+  "issuer": "https://hct3-s7-auth.xinytech.top/api/auth",
+  "clientId": "jfSFanJhslgVijSkmNpGgHHTaaaEGpqD",
+  "relay": "https://hct3-s7-client.xinytech.top",
+  "authOrigin": "https://hct3-s7-auth.xinytech.top",
+  "hostedAppUrl": "https://hct3-s7-web.xinytech.top",
+  "name": "T3 Code S",
+  "packageName": "t3-code-s",
+  "appId": "top.xinytech.t3codes",
+  "scheme": "t3codes",
+  "rendererScheme": "t3codes",
+  "windowsVersion": "0.1.14-nightly.20261130.5465-s.4",
+  "updateRepository": "zhangjunnan8/t3-code-s",
+  "windowsUpdateFeedTag": "update-feed",
+  "macosVersion": "0.1.14-nightly.20261130.5465-s.4",
+  "macosUpdateFeedTag": "update-feed",
+  "linuxUpdateFeedTag": "update-feed",
+  "androidVersion": "2.4.0-s.4",
+  "androidVersionCode": 5
+}

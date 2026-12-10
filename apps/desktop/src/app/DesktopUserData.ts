@@ -37,11 +37,56 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
+    const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    return path.join(
-      input.appDataDirectory,
-      input.isDevelopment ? "homecluster-sessions-lab-dev" : "homecluster-sessions-lab",
+    const names = input.isDevelopment
+      ? { current: "t3-code-s-dev", legacy: "homecluster-sessions-lab-dev" }
+      : { current: "t3-code-s", legacy: "homecluster-sessions-lab" };
+    const destinationPath = path.join(input.appDataDirectory, names.current);
+    const legacyPath = path.join(input.appDataDirectory, names.legacy);
+    const inspect = (resourcePath: string) =>
+      fs
+        .exists(resourcePath)
+        .pipe(
+          Effect.mapError((cause) =>
+            DesktopUserDataInitializationError.fromFileSystem(cause, "inspect", resourcePath),
+          ),
+        );
+    // Chromium databases require their own profile for each running version.
+    if (input.platform !== "win32") return destinationPath;
+    const destinationState = path.join(destinationPath, "Local State");
+    if (yield* inspect(destinationState)) return destinationPath;
+    const sourceState = path.join(legacyPath, "Local State");
+    if (!(yield* inspect(sourceState))) return destinationPath;
+    // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
+    const state = yield* fs
+      .readFileString(sourceState)
+      .pipe(
+        Effect.mapError((cause) =>
+          DesktopUserDataInitializationError.fromFileSystem(cause, "read", sourceState),
+        ),
+      );
+    yield* fs
+      .makeDirectory(destinationPath, { recursive: true })
+      .pipe(
+        Effect.mapError((cause) =>
+          DesktopUserDataInitializationError.fromFileSystem(
+            cause,
+            "create-directory",
+            destinationPath,
+          ),
+        ),
+      );
+    yield* fs.writeFileString(destinationState, state, { flag: "wx" }).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "AlreadyExists",
+        () => Effect.void,
+      ),
+      Effect.mapError((cause) =>
+        DesktopUserDataInitializationError.fromFileSystem(cause, "write", destinationState),
+      ),
     );
+    return destinationPath;
   },
 );
 

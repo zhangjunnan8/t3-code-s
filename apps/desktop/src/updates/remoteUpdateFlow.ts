@@ -41,6 +41,14 @@ export function nextRemoteDesktopUpdateStep(
       reason: disabledReason ?? "Automatic updates are disabled on this machine.",
     };
   }
+  if (state.installationMode === "manual-dmg" && state.status !== "up-to-date") {
+    return {
+      action: "done",
+      outcome: "failed",
+      reason:
+        "On this Mac, download the DMG in Settings → About and install it manually from Downloads.",
+    };
+  }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
   if (
     state.notAppliedVersion !== undefined &&

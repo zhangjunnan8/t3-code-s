@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./t3CodeSManagedPolicy": {
+      "types": "./src/t3CodeSManagedPolicy.ts",
+      "import": "./src/t3CodeSManagedPolicy.ts"
+    },
+    "./t3CodeSUpdates": {
+      "types": "./src/t3CodeSUpdates.ts",
+      "import": "./src/t3CodeSUpdates.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

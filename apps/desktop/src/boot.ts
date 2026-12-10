@@ -1,20 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Establish the isolated profile before Electron loads any application modules.
-const lab = require("../../../homecluster.config.json");
-const os = require("node:os");
-const path = require("node:path");
-const labHome = path.join(os.homedir(), lab.dataDirectoryName);
-require("node:fs").mkdirSync(path.join(labHome, "codex"), { recursive: true });
+// Configure the S desktop before Electron reads its application identity.
+const product = require("../../../t3-code-s.config.json");
 Object.assign(process.env, {
-  T3CODE_DESKTOP_APP_USER_MODEL_ID: lab.appId,
-  T3CODE_HOME: labHome,
-  CODEX_HOME: path.join(labHome, "codex"),
-  T3CODE_PORT: process.env.HOMECLUSTER_SESSIONS_PORT || "13917",
-  T3CODE_RELAY_URL: lab.relay,
-  T3CODE_HOSTED_APP_URL: lab.hostedAppUrl,
-  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: lab.clientId,
+  T3CODE_DESKTOP_APP_USER_MODEL_ID: product.appId,
+  T3CODE_PORT: process.env.T3CODE_PORT || process.env.T3CODE_S_PORT || "13917",
+  T3CODE_RELAY_URL: product.relay,
+  T3CODE_HOSTED_APP_URL: product.hostedAppUrl,
+  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: product.clientId,
   T3CODE_CLERK_PUBLISHABLE_KEY:
-    "pk_test_" + Buffer.from(new URL(lab.relay).hostname + "$").toString("base64"),
-  T3CODE_DISABLE_AUTO_UPDATE: "true",
+    "pk_test_" + Buffer.from(new URL(product.relay).hostname + "$").toString("base64"),
+  T3CODE_DISABLE_AUTO_UPDATE:
+    // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the Effect runtime and config are initialized.
+    process.platform === "win32" || process.platform === "darwin" || process.platform === "linux"
+      ? process.env.T3CODE_DISABLE_AUTO_UPDATE || "false"
+      : "true",
   T3CODE_TELEMETRY_ENABLED: "false",
   DO_NOT_TRACK: "1",
   OTEL_SDK_DISABLED: "true",

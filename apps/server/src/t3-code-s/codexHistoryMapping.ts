@@ -14,6 +14,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 
 const DRIVER = ProviderDriverKind.make("codex");
+// These IDs are already persisted in the event log and must remain stable during reconciliation.
 const EVENT_PREFIX = "homecluster-sync";
 
 export interface CodexHistoryItem {

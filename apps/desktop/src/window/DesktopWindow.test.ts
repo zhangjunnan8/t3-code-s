@@ -1599,7 +1599,7 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("will-navigate listener was not registered");
         }
         for (const [url, expectedPrevented] of [
-          ["homecluster-connect-lab-dev://app/threads?id=1#latest", false],
+          ["t3codes-dev://app/threads?id=1#latest", false],
           ["t3code-dev://other/", true],
           ["t3code://app/", true],
         ] as const) {
@@ -1803,7 +1803,7 @@ describe("DesktopWindow", () => {
         createCount,
         mainWindow,
         onReveal: () => {
-          foreground = "T3 Code";
+          foreground = "T3 Code S";
           operations.push("reveal");
         },
       });
@@ -1816,7 +1816,7 @@ describe("DesktopWindow", () => {
         operations.length = 0;
         foreground = "Discord";
         yield* desktopWindow.dispatchSnapShotEvent({ type: "started", id: captureOne });
-        assert.equal(foreground, "T3 Code");
+        assert.equal(foreground, "T3 Code S");
         foreground = "Explorer";
         yield* desktopWindow.dispatchSnapShotEvent({ type: "ready", id: captureOne });
         yield* desktopWindow.dispatchSnapShotEvent({ type: "failed", id: captureTwo });

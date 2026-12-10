@@ -263,9 +263,9 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
-import { openPurge, refreshThread, supportsSessionTools } from "../state/homecluster";
+import { openPurge, refreshThread, supportsSessionTools } from "../state/t3-code-s";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { RefreshHistoryButton } from "./homecluster/SessionTools";
+import { RefreshHistoryButton } from "./t3-code-s/SessionTools";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -2796,7 +2796,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
               supports: {
-                homeclusterSessions: supportsSessionTools(thread.environmentId),
+                t3CodeSSessions: supportsSessionTools(thread.environmentId),
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
                 snooze: configLoaded,
