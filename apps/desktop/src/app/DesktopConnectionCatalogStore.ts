@@ -378,7 +378,7 @@ export const make = Effect.gen(function* () {
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const random = yield* SecureRandom.SecureRandom;
   const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
-  const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+  const catalogPath = path.join(environment.stateDir, "t3-code-s-connection-catalog.json");
   const encryptionAvailable = safeStorage.isEncryptionAvailable.pipe(
     Effect.mapError(
       (cause) =>
@@ -470,6 +470,14 @@ export const make = Effect.gen(function* () {
       // Back up the document that failed to decrypt, not the file at `catalogPath`: a
       // concurrent `set` may already have replaced it.
       yield* writeDocument({ fileSystem, path, catalogPath: backupPath, contents, suffix }).pipe(
+        // Windows can reject the second rename while another reader opens the same backup.
+        // A concurrent preserve is complete only when the archived document matches.
+        Effect.catch((error) =>
+          fileSystem.readFileString(backupPath).pipe(
+            Effect.orElseSucceed(() => undefined),
+            Effect.flatMap((saved) => (saved === contents ? Effect.void : Effect.fail(error))),
+          ),
+        ),
         Effect.mapError(preserveError),
       );
       yield* Effect.logWarning(

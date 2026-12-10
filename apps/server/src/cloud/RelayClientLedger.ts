@@ -37,7 +37,7 @@ export class RelayClientLedger extends Context.Service<
   }
 >()("t3/cloud/RelayClientLedger") {}
 
-const ENTRY_DIRECTORY = "relay-clients";
+const ENTRY_DIRECTORY = "t3-code-s-relay-clients";
 const ENTRY_FILE = /^\d+\.json$/;
 const STOP_POLL_INTERVAL = "50 millis";
 const STOP_POLL_ATTEMPTS = 40;

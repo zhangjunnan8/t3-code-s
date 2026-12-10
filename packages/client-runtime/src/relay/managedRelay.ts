@@ -973,6 +973,13 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           .pipe(
             Effect.map((response) => response.requests),
             Effect.mapError(relayRequestError("list relay host requests")),
+            Effect.catchIf(
+              (error): error is ManagedRelayRequestFailedError =>
+                error._tag === "ManagedRelayRequestFailedError" &&
+                error.status === 404 &&
+                error.relayError === undefined,
+              () => Effect.succeed([]),
+            ),
             timeoutRelayRequest("Relay host request listing"),
           );
       },
