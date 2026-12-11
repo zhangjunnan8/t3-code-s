@@ -56,7 +56,11 @@ export function showDesktopUpdateDownloadedToast(
     title: m(msg("Update downloaded")),
     description: (
       <>
-        <T>Restart the app from the update button to install it.</T>
+        {state.installationMode === "manual-dmg" ? (
+          <T>DMG saved to Downloads. Open it and replace T3 Code S manually.</T>
+        ) : (
+          <T>Restart the app from the update button to install it.</T>
+        )}
         {releaseUrl ? <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} /> : null}
       </>
     ),

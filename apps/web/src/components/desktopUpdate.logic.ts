@@ -115,6 +115,11 @@ export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
   resolve: MessageResolver = m,
 ): string {
+  if (state.installationMode === "manual-dmg" && state.downloadedVersion) {
+    return resolve(
+      msg("DMG saved to Downloads. Click to show it in Finder, then install it manually."),
+    );
+  }
   if (
     state.notAppliedVersion !== undefined &&
     (state.status === "available" || state.status === "downloaded") &&
@@ -201,9 +206,16 @@ export function getDesktopUpdateCardTitle(
 }
 
 export function getDesktopUpdateInstallConfirmationMessage(
-  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
+  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion" | "installationMode">,
   resolve: MessageResolver = m,
 ): string {
+  if (state.installationMode === "manual-dmg") {
+    return resolve(
+      msg(
+        "Show the downloaded DMG in Finder? Open it and replace T3 Code S manually when you are ready.",
+      ),
+    );
+  }
   const version = state.downloadedVersion ?? state.availableVersion;
   return version
     ? resolve(

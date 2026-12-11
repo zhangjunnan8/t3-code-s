@@ -32,6 +32,18 @@ function makeState(overrides: Partial<DesktopUpdateState> = {}): DesktopUpdateSt
 }
 
 describe("nextRemoteDesktopUpdateStep", () => {
+  it("never installs or reports a downloaded Mac DMG as an applied update", () => {
+    for (const status of ["idle", "available", "downloaded"] as const) {
+      const step = nextRemoteDesktopUpdateStep(
+        makeState({ status, installationMode: "manual-dmg", downloadedVersion: "1.2.4" }),
+        NO_ATTEMPTS,
+        null,
+      );
+      assert.equal(step.action, "done");
+      assert.equal(step.action === "done" && step.outcome, "failed");
+      assert.include(step.action === "done" ? step.reason : "", "manually");
+    }
+  });
   it("does not install again a version that did not apply on this machine", () => {
     const notApplied = makeState({
       status: "available",

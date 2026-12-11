@@ -26,7 +26,7 @@ vi.hoisted(() => {
   electronModule.exports = {
     app: {
       getVersion: () => "1.0.0",
-      getName: () => "T3 Code",
+      getName: () => "T3 Code S",
       isPackaged: true,
       quit: () => undefined,
       once: () => undefined,
@@ -116,3 +116,94 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     );
   },
 );
+
+describe("quitAndInstallReportingErrors", () => {
+  const fakeInstaller = (install: (emitError: (error: unknown) => void) => void) => {
+    const listeners = new Set<(error: unknown) => void>();
+    return {
+      listenerCount: () => listeners.size,
+      installer: {
+        on: (_eventName: "error", listener: (error: unknown) => void) => listeners.add(listener),
+        removeListener: (_eventName: "error", listener: (error: unknown) => void) =>
+          listeners.delete(listener),
+        quitAndInstall: () =>
+          install((error) => {
+            for (const listener of listeners) listener(error);
+          }),
+      },
+    };
+  };
+
+  it("throws when a synchronous .deb install only reports its failure as an event", () => {
+    const refused = new Error("Request dismissed");
+    const fake = fakeInstaller((emitError) => emitError(refused));
+    assert.throws(
+      () => ElectronUpdater.quitAndInstallReportingErrors(fake.installer, true, true),
+      "Request dismissed",
+    );
+    assert.equal(fake.listenerCount(), 0);
+  });
+
+  it("returns normally after a successful install and keeps no listener", () => {
+    let installs = 0;
+    const fake = fakeInstaller(() => {
+      installs += 1;
+    });
+    ElectronUpdater.quitAndInstallReportingErrors(fake.installer, true, true);
+    assert.equal(installs, 1);
+    assert.equal(fake.listenerCount(), 0);
+  });
+
+  it("skips DebUpdater's second elevation prompt after pkexec refuses authorization", () => {
+    const runScenario = (dpkgExitCode: number) => {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const listeners = new Set<(error: unknown) => void>();
+      const proto = {
+        runCommandWithSudoIfNeeded(commandWithArgs: ReadonlyArray<string>): string {
+          calls.push(commandWithArgs);
+          if (commandWithArgs[0] === "dpkg") {
+            throw new Error(`Command pkexec exited with code ${dpkgExitCode}`);
+          }
+          return "";
+        },
+      };
+      const installer = Object.assign(Object.create(proto), {
+        on: (_eventName: "error", listener: (error: unknown) => void) => listeners.add(listener),
+        removeListener: (_eventName: "error", listener: (error: unknown) => void) =>
+          listeners.delete(listener),
+        quitAndInstall(this: typeof proto) {
+          const runner = this.runCommandWithSudoIfNeeded.bind(this);
+          try {
+            try {
+              runner(["dpkg", "-i", "/tmp/update.deb"]);
+            } catch {
+              runner(["apt-get", "install", "-f", "-y"]);
+            }
+          } catch (error) {
+            for (const listener of listeners) listener(error);
+          }
+        },
+      });
+      return { calls, installer, proto };
+    };
+
+    for (const refusedCode of [126, 127]) {
+      const scenario = runScenario(refusedCode);
+      assert.throws(
+        () => ElectronUpdater.quitAndInstallReportingErrors(scenario.installer, true, true),
+        `Command pkexec exited with code ${refusedCode}`,
+      );
+      assert.deepEqual(scenario.calls, [["dpkg", "-i", "/tmp/update.deb"]]);
+      assert.isFalse(
+        Object.prototype.hasOwnProperty.call(scenario.installer, "runCommandWithSudoIfNeeded"),
+      );
+    }
+
+    const dependencyFailure = runScenario(1);
+    ElectronUpdater.quitAndInstallReportingErrors(dependencyFailure.installer, true, true);
+    assert.deepEqual(dependencyFailure.calls, [
+      ["dpkg", "-i", "/tmp/update.deb"],
+      ["apt-get", "install", "-f", "-y"],
+    ]);
+  });
+});

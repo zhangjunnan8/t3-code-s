@@ -9,6 +9,10 @@ import * as Scope from "effect/Scope";
 
 import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isT3CodeSVersion, T3_CODE_S_MACOS_UPDATE_URL } from "@t3tools/shared/t3CodeSUpdates";
+import { MacDmgUpdater } from "./MacDmgUpdater.ts";
+
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
 
@@ -111,7 +115,11 @@ const installDebInBackground = async (
   updater.quitAndInstallCalled = true;
   try {
     await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
+      if (
+        install![0] !== "dpkg" ||
+        (error instanceof Error && ELEVATION_REFUSED_PATTERN.test(error.message))
+      )
+        throw error;
       updater._logger.warn(String(error instanceof Error ? error.message : error));
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
@@ -127,13 +135,81 @@ const installDebInBackground = async (
     return true;
   };
   try {
-    (updater as unknown as DebUpdater).quitAndInstall(isSilent, isForceRunAfter);
+    quitAndInstallReportingErrors(
+      updater as unknown as SynchronousInstaller,
+      isSilent,
+      isForceRunAfter,
+    );
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).doInstall;
   }
 };
 
 export type ElectronUpdaterFeedUrl = Parameters<AutoUpdater["setFeedURL"]>[0];
+
+interface SynchronousInstaller {
+  readonly on: (eventName: "error", listener: (error: unknown) => void) => unknown;
+  readonly removeListener: (eventName: "error", listener: (error: unknown) => void) => unknown;
+  readonly quitAndInstall: (isSilent: boolean, isForceRunAfter: boolean) => void;
+  runCommandWithSudoIfNeeded?: ((commandWithArgs: ReadonlyArray<string>) => string) | undefined;
+}
+
+const ELEVATION_REFUSED_PATTERN = /\bexited with code (?:126|127)\b/u;
+
+/**
+ * DebUpdater runs dpkg through pkexec before quitAndInstall returns. A refused password prompt or
+ * a failed dpkg only emits "error" and keeps the app running, so surface it as a thrown failure,
+ * and do not trigger DebUpdater's apt-get repair prompt when pkexec itself refused authorization.
+ * @public
+ */
+export function quitAndInstallReportingErrors(
+  updater: SynchronousInstaller,
+  isSilent: boolean,
+  isForceRunAfter: boolean,
+): void {
+  let failure: { readonly error: unknown } | undefined;
+  let refusedElevation: unknown;
+  const originalRunner = updater.runCommandWithSudoIfNeeded;
+  const hadOwnRunner = Object.prototype.hasOwnProperty.call(updater, "runCommandWithSudoIfNeeded");
+  const onError = (error: unknown) => {
+    failure ??= { error };
+  };
+  if (typeof originalRunner === "function") {
+    updater.runCommandWithSudoIfNeeded = function (commandWithArgs) {
+      if (refusedElevation !== undefined && commandWithArgs[0] === "apt-get") {
+        throw refusedElevation;
+      }
+      try {
+        return originalRunner.call(this, commandWithArgs);
+      } catch (error) {
+        if (
+          commandWithArgs[0] === "dpkg" &&
+          error instanceof Error &&
+          ELEVATION_REFUSED_PATTERN.test(error.message)
+        ) {
+          refusedElevation = error;
+        }
+        throw error;
+      }
+    };
+  }
+  updater.on("error", onError);
+  try {
+    updater.quitAndInstall(isSilent, isForceRunAfter);
+  } finally {
+    updater.removeListener("error", onError);
+    if (typeof originalRunner === "function") {
+      if (hadOwnRunner) {
+        updater.runCommandWithSudoIfNeeded = originalRunner;
+      } else {
+        delete updater.runCommandWithSudoIfNeeded;
+      }
+    }
+  }
+  if (failure !== undefined) {
+    throw failure.error ?? new Error("The .deb update did not install.");
+  }
+}
 
 export class ElectronUpdaterCheckForUpdatesError extends Schema.TaggedError<ElectronUpdaterCheckForUpdatesError>()(
   "ElectronUpdaterCheckForUpdatesError",
@@ -194,6 +270,7 @@ export class ElectronUpdater extends Context.Service<
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
     readonly checkForUpdates: Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
+    readonly revealDownloadedUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
@@ -207,6 +284,12 @@ export class ElectronUpdater extends Context.Service<
 
 /** @public */
 export const make = ElectronUpdater.of({
+  revealDownloadedUpdate: Effect.fail(
+    new ElectronUpdaterDownloadUpdateError({
+      channel: null,
+      cause: new Error("Manual DMG updates are only available on macOS."),
+    }),
+  ),
   setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function (options) {
     return Effect.suspend(() => {
       autoUpdater.setFeedURL(options);
@@ -322,4 +405,82 @@ export const make = ElectronUpdater.of({
   }),
 });
 
-export const layer = Layer.succeed(ElectronUpdater, make);
+export const layer = Layer.effect(
+  ElectronUpdater,
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) !== "darwin") return make;
+    const { app, net, shell } = yield* Effect.promise(() => import("electron"));
+    if (!isT3CodeSVersion(app.getVersion())) return make;
+    const updater = new MacDmgUpdater({
+      currentVersion: app.getVersion(),
+      arch: yield* HostProcess.Architecture,
+      downloadsDirectory: app.getPath("downloads"),
+      feedUrl: `${T3_CODE_S_MACOS_UPDATE_URL}/macos-latest.json`,
+      fetch: net.fetch.bind(net),
+      reveal: (file) => shell.showItemInFolder(file),
+    });
+    const ignoreSetting = Effect.fn("MacDmgUpdater.ignoreAutomaticInstallSetting")(
+      (_value: unknown) => Effect.void,
+    );
+    return ElectronUpdater.of({
+      setFeedURL: Effect.fn("MacDmgUpdater.setFeedURL")((options: ElectronUpdaterFeedUrl) =>
+        Effect.sync(() => {
+          if (typeof options === "string") updater.setFeedURL(options);
+          else if (
+            options.provider === "generic" &&
+            "url" in options &&
+            typeof options.url === "string"
+          )
+            updater.setFeedURL(options.url);
+          else throw new Error("Mac DMG updates require a generic HTTPS manifest source.");
+        }),
+      ),
+      setAutoDownload: ignoreSetting,
+      setAutoInstallOnAppQuit: ignoreSetting,
+      setChannel: ignoreSetting,
+      setAllowPrerelease: ignoreSetting,
+      allowDowngrade: Effect.succeed(false),
+      setAllowDowngrade: ignoreSetting,
+      setFullChangelog: ignoreSetting,
+      setDisableDifferentialDownload: ignoreSetting,
+      checkForUpdates: Effect.tryPromise({
+        try: () => updater.checkForUpdates(),
+        catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel: "latest", cause }),
+      }),
+      downloadUpdate: Effect.tryPromise({
+        try: () => updater.downloadUpdate(),
+        catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel: "latest", cause }),
+      }),
+      revealDownloadedUpdate: Effect.tryPromise({
+        try: () => updater.revealDownloadedUpdate(),
+        catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel: "latest", cause }),
+      }),
+      quitAndInstall: Effect.fn("MacDmgUpdater.quitAndInstall")(
+        ({ isSilent, isForceRunAfter }: { isSilent: boolean; isForceRunAfter: boolean }) =>
+          Effect.fail(
+            new ElectronUpdaterQuitAndInstallError({
+              channel: "latest",
+              isSilent,
+              isForceRunAfter,
+              cause: new Error("Install the downloaded Mac DMG manually."),
+            }),
+          ),
+      ),
+      on: Effect.fn("MacDmgUpdater.on")(
+        <Args extends ReadonlyArray<unknown>>(
+          eventName: string,
+          listener: (...args: Args) => void,
+        ) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              updater.on(eventName, listener);
+            }),
+            () =>
+              Effect.sync(() => {
+                updater.removeListener(eventName, listener);
+              }),
+          ).pipe(Effect.asVoid),
+      ),
+    });
+  }),
+);

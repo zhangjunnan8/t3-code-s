@@ -78,9 +78,7 @@ function CloudBindings() {
       const result = await environments.deregister(id);
       setItems(result.environments);
       setMessage(
-        result.cleanupPending
-          ? gt("Host unlinked. Tunnel cleanup is pending.")
-          : gt("Host unlinked."),
+        result.cleanupPending ? gt`Host unlinked. Tunnel cleanup is pending.` : gt`Host unlinked.`,
       );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -90,9 +88,9 @@ function CloudBindings() {
   return (
     <section className="space-y-2" aria-busy={busy}>
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{gt("Linked hosts")}</h3>
+        <h3 className="text-sm font-medium">{gt`Linked hosts`}</h3>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => void refresh()}>
-          {gt("Refresh")}
+          {gt`Refresh`}
         </Button>
       </div>
       {items.map((item) => (
@@ -107,13 +105,13 @@ function CloudBindings() {
             disabled={busy}
             onClick={() => void remove(item.environmentId)}
           >
-            {gt("Unlink")}
+            {gt`Unlink`}
           </Button>
         </div>
       ))}
       {busy && items.length === 0 ? <Spinner size="sm" /> : null}
       {!busy && items.length === 0 && !message ? (
-        <p className="text-muted-foreground text-sm">{gt("No linked hosts.")}</p>
+        <p className="text-muted-foreground text-sm">{gt`No linked hosts.`}</p>
       ) : null}
       {message ? (
         <p role="status" className="text-muted-foreground text-sm">
@@ -257,7 +255,7 @@ function AccountDialog() {
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
-            {kind === "login" ? gt("Sign in to your server") : gt("Self-hosted account")}
+            {kind === "login" ? gt`Sign in to your server` : gt`Self-hosted account`}
           </DialogTitle>
           <DialogDescription>{new URL(product.issuer).hostname}</DialogDescription>
         </DialogHeader>
@@ -265,7 +263,7 @@ function AccountDialog() {
           {kind === "login" ? (
             <form onSubmit={submit} className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
-                <Label htmlFor="selfhost-email">{gt("Email")}</Label>
+                <Label htmlFor="selfhost-email">{gt`Email`}</Label>
                 <Input
                   id="selfhost-email"
                   name="email"
@@ -275,7 +273,7 @@ function AccountDialog() {
                 />
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="selfhost-password">{gt("Password")}</Label>
+                <Label htmlFor="selfhost-password">{gt`Password`}</Label>
                 <Input
                   id="selfhost-password"
                   name="password"
@@ -285,7 +283,7 @@ function AccountDialog() {
                 />
               </div>
               <Button type="submit" disabled={busy}>
-                {busy ? gt("Signing in…") : gt("Sign in")}
+                {busy ? gt`Signing in…` : gt`Sign in`}
               </Button>
             </form>
           ) : (
@@ -302,17 +300,17 @@ function AccountDialog() {
           ) : null}
           {kind === "login" && state.error ? (
             <Button variant="outline" disabled={busy} onClick={() => void retry()}>
-              {busy ? gt("Connecting…") : gt("Retry connection")}
+              {busy ? gt`Connecting…` : gt`Retry connection`}
             </Button>
           ) : null}
         </DialogPanel>
         {kind === "profile" ? (
           <DialogFooter>
             <Button variant="ghost" disabled={busy} onClick={() => changeModal({ kind: "login" })}>
-              {gt("Sign in again")}
+              {gt`Sign in again`}
             </Button>
             <Button variant="outline" disabled={busy} onClick={() => void signOut()}>
-              {gt("Sign out")}
+              {gt`Sign out`}
             </Button>
           </DialogFooter>
         ) : null}
@@ -364,7 +362,7 @@ function AccountButton({ children }: { children?: ReactNode; appearance?: unknow
     <>
       <SidebarMenuButton onClick={() => changeModal({ kind: "profile", mountContent: setTarget })}>
         <UserRoundIcon />
-        <span>{gt("Self-hosted account")}</span>
+        <span>{gt`Self-hosted account`}</span>
       </SidebarMenuButton>
       {target ? createPortal(content, target) : null}
     </>

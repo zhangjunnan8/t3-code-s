@@ -55,11 +55,8 @@ export function RefreshHistoryButton() {
       }
       toastManager.add({
         type: failed || conflicts ? "warning" : "success",
-        title: gt("Codex history refresh"),
-        description: gt(
-          "Added {added} turns. Moved {moved} threads. Skipped {skipped}. Folder conflicts {conflicts}. Errors {failed}.",
-          { added, moved, skipped, conflicts, failed },
-        ),
+        title: gt`Codex history refresh`,
+        description: gt`Added ${{ added }} turns. Moved ${{ moved }} threads. Skipped ${{ skipped }}. Folder conflicts ${{ conflicts }}. Errors ${{ failed }}.`,
       });
     })().finally(() => {
       setBusy(false);
@@ -67,7 +64,7 @@ export function RefreshHistoryButton() {
   };
   return targets.length ? (
     <SidebarHeaderIconButton
-      label={busy ? gt("Refreshing Codex history…") : gt("Refresh Codex history")}
+      label={busy ? gt`Refreshing Codex history…` : gt`Refresh Codex history`}
       disabled={busy}
       aria-busy={busy}
       onClick={() => void run()}
@@ -121,10 +118,7 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
         const detail = failed ? `${failed.providerInstanceId} · ${failed.detail}` : undefined;
         setError(
           [
-            gt("T3 kept the thread. Removed {removed} of {total} bound CLI sessions.", {
-              removed,
-              total: result.value.native.length,
-            }),
+            gt`T3 kept the thread. Removed ${{ removed }} of ${{ total: result.value.native.length }} bound CLI sessions.`,
             detail,
           ]
             .filter(Boolean)
@@ -136,8 +130,8 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
       toastManager.add({
         type: pending ? "warning" : "success",
         title: pending
-          ? gt("Thread removed. T3 history cleanup is pending.")
-          : gt("Thread permanently deleted"),
+          ? gt`Thread removed. T3 history cleanup is pending.`
+          : gt`Thread permanently deleted`,
       });
       close();
     })().finally(() => {
@@ -154,11 +148,9 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
     >
       <DialogPopup showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>{gt("Permanently delete this thread?")}</DialogTitle>
+          <DialogTitle>{gt`Permanently delete this thread?`}</DialogTitle>
           <DialogDescription>
-            {gt(
-              "Permanently deletes this thread, its side chats, and their original sessions in each connected CLI. Project files and independent forks are kept.",
-            )}
+            {gt`Permanently deletes this thread, its side chats, and their original sessions in each connected CLI. Project files and independent forks are kept.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -173,10 +165,10 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={close}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button variant="destructive" disabled={busy} onClick={() => void submit()}>
-            {busy ? gt("Deleting…") : gt("Permanently delete")}
+            {busy ? gt`Deleting…` : gt`Permanently delete`}
           </Button>
         </DialogFooter>
       </DialogPopup>

@@ -8,7 +8,6 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import product from "../t3-code-s.config.json" with { type: "json" };
 import rootPackage from "../package.json" with { type: "json" };
-import desktopPackage from "../apps/desktop/package.json" with { type: "json" };
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone packaging entry point checks its actual host before loading the build tools.
 NodeAssert.equal(process.platform, "win32");
@@ -58,10 +57,9 @@ const sourceCommit = gitOutput("status", "--porcelain")
   : gitOutput("rev-parse", "--short", "HEAD");
 const sourceAsar = (name) => NodePath.join(template, "resources", name + ".asar");
 const metadata = JSON.parse(asar.extractFile(sourceAsar("app"), "package.json"));
-NodeAssert.ok(
-  [metadata.buildVersion, metadata.version].includes(desktopPackage.version),
-  "The release runtime must match apps/desktop/package.json",
-);
+const upstreamVersion = releaseVersion.replace(/-s\.\d+$/, "");
+NodeAssert.equal(metadata.version, upstreamVersion, "Expected the matching upstream release");
+NodeAssert.equal(metadata.buildVersion, upstreamVersion, "Unexpected runtime build version");
 const shells = (await NodeFSP.readdir(template)).filter(
   (name) => name.endsWith(".exe") && !/unins|uninstall/i.test(name),
 );
@@ -125,6 +123,7 @@ try {
         productName: product.name,
         author: "T3 Code S",
         version: releaseVersion,
+        buildVersion: releaseVersion,
         description: product.name,
         t3codeCommitHash: sourceCommit,
       });
