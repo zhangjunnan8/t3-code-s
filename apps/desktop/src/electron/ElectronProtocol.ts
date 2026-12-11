@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
-export const DESKTOP_HOST = "app";
+const DESKTOP_HOST = "app";
 // The self-hosted auth service and Relay must allow this renderer Origin.
 const DESKTOP_PRODUCTION_SCHEME = "t3codes";
 const DESKTOP_DEVELOPMENT_SCHEME = "t3codes-dev";

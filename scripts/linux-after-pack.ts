@@ -3,10 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
-import {
-  isT3CodeSVersion,
-  T3_CODE_S_LINUX_UPDATE_URL,
-} from "../packages/shared/src/t3CodeSUpdates.ts";
+import { isT3CodeSVersion, T3_CODE_S_LINUX_UPDATE_URL } from "@t3tools/shared/t3CodeSUpdates";
 import { scanGlibcNeeds } from "./linux-glibc.ts";
 
 const prepareServerCompileCache: (context: AfterPackContext) => Promise<void> =

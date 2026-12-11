@@ -409,7 +409,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           config.productName,
           version.includes("-nightly.") ? "T3 Code S (Nightly)" : "T3 Code S",
         );
-        assert.match(config.artifactName ?? "", /^T3-Code-S-/);
+        assert.match(String(config.artifactName ?? ""), /^T3-Code-S-/);
       }
     }).pipe(
       Effect.provide(

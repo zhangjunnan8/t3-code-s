@@ -1,11 +1,11 @@
-import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import product from "../t3-code-s.config.json" with { type: "json" };
 import {
   isT3CodeSVersion,
@@ -13,32 +13,33 @@ import {
   T3_CODE_S_WINDOWS_UPDATE_URL,
 } from "../packages/shared/src/t3CodeSUpdates.ts";
 
-assert.equal(process.platform, "win32");
+// oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone packaging entry point checks its actual host before loading the build tools.
+NodeAssert.equal(process.platform, "win32");
 const [preparedDir, outputDir] = process.argv.slice(2);
-assert.ok(
+NodeAssert.ok(
   preparedDir && outputDir,
   "Usage: node scripts/package-t3-code-s-windows.mjs <win-unpacked> <new installer directory>",
 );
-const root = fileURLToPath(new URL("../", import.meta.url));
-const prepared = await realpath(preparedDir);
-const output = path.resolve(outputDir);
-await mkdir(path.dirname(output), { recursive: true });
-const parent = await realpath(path.dirname(output));
-const relative = path.relative(prepared, path.join(parent, path.basename(output)));
-assert.ok(
-  relative.startsWith(".." + path.sep) || path.isAbsolute(relative),
+const root = NodeURL.fileURLToPath(new URL("../", import.meta.url));
+const prepared = await NodeFSP.realpath(preparedDir);
+const output = NodePath.resolve(outputDir);
+await NodeFSP.mkdir(NodePath.dirname(output), { recursive: true });
+const parent = await NodeFSP.realpath(NodePath.dirname(output));
+const relative = NodePath.relative(prepared, NodePath.join(parent, NodePath.basename(output)));
+NodeAssert.ok(
+  relative.startsWith(".." + NodePath.sep) || NodePath.isAbsolute(relative),
   "Use an installer directory outside win-unpacked",
 );
-const require = createRequire(path.join(root, "apps/desktop/package.json"));
+const require = NodeModule.createRequire(NodePath.join(root, "apps/desktop/package.json"));
 const { build, Arch, Platform } = require("electron-builder");
-const builder = createRequire(require.resolve("electron-builder"));
-const asar = createRequire(builder.resolve("app-builder-lib"))("@electron/asar");
+const builder = NodeModule.createRequire(require.resolve("electron-builder"));
+const asar = NodeModule.createRequire(builder.resolve("app-builder-lib"))("@electron/asar");
 const metadata = JSON.parse(
-  asar.extractFile(path.join(prepared, "resources/app.asar"), "package.json"),
+  asar.extractFile(NodePath.join(prepared, "resources/app.asar"), "package.json"),
 );
-assert.equal(metadata.name, product.packageName);
-assert.equal(metadata.productName, product.name);
-assert.ok(isT3CodeSVersion(metadata.version));
+NodeAssert.equal(metadata.name, product.packageName);
+NodeAssert.equal(metadata.productName, product.name);
+NodeAssert.ok(isT3CodeSVersion(metadata.version));
 const publish = {
   provider: "generic",
   url: T3_CODE_S_WINDOWS_UPDATE_URL,
@@ -46,22 +47,22 @@ const publish = {
   useMultipleRangeRequest: false,
 };
 // prepackaged skips electron-builder's app staging, including app-update.yml generation.
-await writeFile(
-  path.join(prepared, "resources/app-update.yml"),
+await NodeFSP.writeFile(
+  NodePath.join(prepared, "resources/app-update.yml"),
   `provider: generic\nurl: ${publish.url}\nchannel: latest\nupdaterCacheDirName: t3-code-s-updater\n`,
 );
-const exe = path.join(prepared, product.name + ".exe");
-const electronVersion = execFileSync(exe, ["-p", "process.versions.electron"], {
+const exe = NodePath.join(prepared, product.name + ".exe");
+const electronVersion = NodeChildProcess.execFileSync(exe, ["-p", "process.versions.electron"], {
   env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   windowsHide: true,
   encoding: "utf8",
 }).trim();
-assert.match(electronVersion, /^\d+\.\d+\.\d+$/);
-const tempRoot = await realpath(tmpdir());
-const project = await mkdtemp(path.join(tempRoot, "t3-code-s-installer-"));
+NodeAssert.match(electronVersion, /^\d+\.\d+\.\d+$/);
+const tempRoot = await NodeFSP.realpath(NodeOS.tmpdir());
+const project = await NodeFSP.mkdtemp(NodePath.join(tempRoot, "t3-code-s-installer-"));
 try {
-  await writeFile(
-    path.join(project, "package.json"),
+  await NodeFSP.writeFile(
+    NodePath.join(project, "package.json"),
     JSON.stringify({
       name: metadata.name,
       version: metadata.version,
@@ -70,7 +71,7 @@ try {
       main: "index.js",
     }),
   );
-  await mkdir(output);
+  await NodeFSP.mkdir(output);
   await build({
     projectDir: project,
     prepackaged: prepared,
@@ -83,7 +84,7 @@ try {
       directories: { output },
       artifactName: "T3-Code-S-" + metadata.version + "-Setup-${arch}.${ext}",
       win: {
-        icon: path.join(root, "assets/prod/t3-black-windows.ico"),
+        icon: NodePath.join(root, "assets/prod/t3-black-windows.ico"),
         executableName: product.name,
         signAndEditExecutable: false,
       },
@@ -98,18 +99,18 @@ try {
         menuCategory: product.name,
         shortcutName: product.name,
         uninstallDisplayName: product.name + " " + metadata.version,
-        include: path.join(root, "scripts/t3-code-s-protocol.nsh"),
+        include: NodePath.join(root, "scripts/t3-code-s-protocol.nsh"),
       },
       publish,
     },
   });
   const filename = `T3-Code-S-${metadata.version}-Setup-x64.exe`;
-  const bytes = await readFile(path.join(output, filename));
-  const sha512 = createHash("sha512").update(bytes).digest("base64");
+  const bytes = await NodeFSP.readFile(NodePath.join(output, filename));
+  const sha512 = NodeCrypto.createHash("sha512").update(bytes).digest("base64");
   const url = `${T3_CODE_S_RELEASES_URL}/download/v${metadata.version}/${filename}`;
   // Absolute asset URLs keep a moving feed and an immutable release from racing each other.
-  await writeFile(
-    path.join(output, "latest.yml"),
+  await NodeFSP.writeFile(
+    NodePath.join(output, "latest.yml"),
     [
       `version: ${metadata.version}`,
       "files:",
@@ -122,12 +123,12 @@ try {
       "",
     ].join("\n"),
   );
-  await writeFile(
-    path.join(output, filename + ".sha256"),
-    `${createHash("sha256").update(bytes).digest("hex")}  ${filename}\n`,
+  await NodeFSP.writeFile(
+    NodePath.join(output, filename + ".sha256"),
+    `${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}  ${filename}\n`,
   );
 } finally {
-  assert.equal(path.dirname(await realpath(project)), tempRoot);
-  assert.ok(path.basename(project).startsWith("t3-code-s-installer-"));
-  await rm(project, { recursive: true });
+  NodeAssert.equal(NodePath.dirname(await NodeFSP.realpath(project)), tempRoot);
+  NodeAssert.ok(NodePath.basename(project).startsWith("t3-code-s-installer-"));
+  await NodeFSP.rm(project, { recursive: true });
 }

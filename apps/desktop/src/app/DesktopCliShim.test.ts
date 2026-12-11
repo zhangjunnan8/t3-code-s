@@ -77,10 +77,12 @@ const isAlive = (pid: number) => {
 };
 
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Vitest skip guard checks the actual test host platform.
+const isWindows = NodeOS.platform() === "win32";
 
 describe("renderCliShim", () => {
   // The server skips its compile cache only under APPIMAGE; each mount path is new.
-  it.skipIf(process.platform === "win32")("tells the CLI it runs from the mounted AppImage", () => {
+  it.skipIf(isWindows)("tells the CLI it runs from the mounted AppImage", () => {
     const { appImage, shim } = fakeAppImage();
     const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
@@ -139,24 +141,21 @@ describe("renderCliShim", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")(
-    "keeps the install's T3 home under sudo, unless one is set",
-    () => {
-      const root = tempRoot();
-      writeExecutable(NodePath.join(root, "app"), REPORTER);
-      const shim = writeShim(root, {
-        kind: "direct",
-        executable: NodePath.join(root, "app"),
-        entry: "/bin.mjs",
-      });
-      expect(run(shim, []).stdout).toContain(`home=${root}/home`);
-      expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
-      const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
-      expect(relative.stdout).toContain(`cli=${shim}`);
-    },
-  );
+  it.skipIf(isWindows)("keeps the install's T3 home under sudo, unless one is set", () => {
+    const root = tempRoot();
+    writeExecutable(NodePath.join(root, "app"), REPORTER);
+    const shim = writeShim(root, {
+      kind: "direct",
+      executable: NodePath.join(root, "app"),
+      entry: "/bin.mjs",
+    });
+    expect(run(shim, []).stdout).toContain(`home=${root}/home`);
+    expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
+    const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
+    expect(relative.stdout).toContain(`cli=${shim}`);
+  });
 
-  it.skipIf(process.platform === "win32")("runs an installed app's server directly", () => {
+  it.skipIf(isWindows)("runs an installed app's server directly", () => {
     const root = tempRoot();
     const executable = NodePath.join(root, "opt", "T3 Code S", "t3code");
     writeExecutable(executable, REPORTER);
