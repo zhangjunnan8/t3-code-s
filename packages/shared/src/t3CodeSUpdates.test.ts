@@ -12,12 +12,17 @@ describe("S release versions", () => {
       "0.1.14-nightly.20261130.5465-s.10",
       "0.1.14-s.1",
       "0.1.15-s.1",
+      "0.1.15-s.2",
     ];
     for (const version of versions) {
       expect(isT3CodeSVersion(version)).toBe(true);
       expect(cliReleaseChannelOf(version)).toBe("stable");
     }
     expect(compareSemverVersions(versions[3]!, versions[1]!)).toBeGreaterThan(0);
+    expect(compareSemverVersions("0.1.15-s.2", "0.1.15-s.1")).toBeGreaterThan(0);
+    expect(compareSemverVersions("0.1.15-s.2", "0.1.14-nightly.20261130.5465-s.4")).toBeGreaterThan(
+      0,
+    );
     expect(compareSemverVersions("0.1.15-s.1", "0.1.14-nightly.20261130.5465-s.4")).toBeGreaterThan(
       0,
     );
