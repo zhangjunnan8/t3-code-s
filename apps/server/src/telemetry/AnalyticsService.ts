@@ -152,21 +152,30 @@ export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   const hostEnvironment = yield* HostProcess.Environment;
   const awaitingShellConsent = hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
-  const enabledByDefault = !isCiEnvironment(hostEnvironment);
+  // T3 Code S keeps official PostHog telemetry off unless T3CODE_TELEMETRY_ENABLED explicitly opts in.
+  const enabledByDefault = false;
+  const explicitlyDisabledAtStartup = Option.contains(telemetryConfig.enabled, false);
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
-    if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
+    if (
+      explicitlyDisabledAtStartup ||
+      !policyAllows ||
+      isDoNotTrackSet(hostEnvironment) ||
+      (isCiEnvironment(hostEnvironment) &&
+        Option.isNone(telemetryConfig.enabled) &&
+        hostEnvironment.T3CODE_TELEMETRY_ENABLED === undefined)
+    )
       return Effect.succeed(false);
-    if (!awaitingShellConsent) return Effect.succeed(true);
+    if (!awaitingShellConsent) return Effect.succeed(enabledAtStartup);
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);
     const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;
     return Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(
-      Config.withDefault(enabledByDefault),
+      Config.withDefault(enabledAtStartup),
       Effect.provideService(
         ConfigProvider.ConfigProvider,
         ConfigProvider.fromEnv({
