@@ -238,7 +238,9 @@ function SidebarUpdateControl() {
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
   const localUpdateVersion =
-    state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
+    state && state.installationMode !== "manual-dmg" && action !== "none"
+      ? getDesktopUpdateDownloadedVersion(state)
+      : null;
   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
@@ -328,10 +330,12 @@ function SidebarUpdateControl() {
     if (action === "install") {
       let confirmed = false;
       try {
-        confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
-          { initialFocus: "confirm" },
-        );
+        confirmed =
+          state.installationMode === "manual-dmg" ||
+          (await ensureLocalApi().dialogs.confirm(
+            getDesktopUpdateInstallConfirmationMessage(state),
+            { initialFocus: "confirm" },
+          ));
       } catch (error) {
         setIsActionPending(false);
         toastManager.add(
@@ -391,13 +395,13 @@ function SidebarUpdateControl() {
     setIsActionPending(true);
     const result = await settlePromise(() =>
       everything.run({
-        ...(bridge && action === "download"
+        ...(bridge && state?.installationMode !== "manual-dmg" && action === "download"
           ? {
               downloadLocal: (reportError) =>
                 downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
             }
           : {}),
-        ...(bridge && action !== "none"
+        ...(bridge && state?.installationMode !== "manual-dmg" && action !== "none"
           ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
           : {}),
       }),
@@ -464,7 +468,10 @@ function SidebarUpdateControl() {
             current={everything.machines}
             local={local}
             icon={statusIcon}
-            {...(run.localVersion === null && action === "install" && window.desktopBridge
+            {...(run.localVersion === null &&
+            state?.installationMode !== "manual-dmg" &&
+            action === "install" &&
+            window.desktopBridge
               ? {
                   onRestart: async () => {
                     saveUpdateEverythingResult({

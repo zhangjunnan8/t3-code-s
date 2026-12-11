@@ -79,13 +79,14 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const result = yield* updates.check("menu");
   const updateState = result.state;
+  const manualDmg = updateState.installationMode === "manual-dmg";
 
   if (updateState.status === "up-to-date") {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
-        msg`T3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+        msg`T3 Code S ${{ version: updateState.currentVersion }} is currently the newest version available.`,
       ),
       buttons: [m(msg("OK"))],
     });
@@ -95,22 +96,32 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update available")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T3 Code is available."))
-          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
-      buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
+          ? m(msg("A new version of T3 Code S is available."))
+          : m(msg`T3 Code S ${{ version: updateState.availableVersion }} is available.`),
+      detail: manualDmg
+        ? m(msg("The DMG will be saved to Downloads for manual installation."))
+        : m(msg`You're running T3 Code S ${{ version: updateState.currentVersion }}.`),
+      buttons: [
+        manualDmg
+          ? m(msg("Download DMG"))
+          : m(msg({ context: "button, downloads an app update" })`Download`),
+        m(msg("Later")),
+      ],
       defaultId: 0,
       cancelId: 1,
     });
-    if (response === 0) yield* updates.download;
+    if (response === 0) {
+      const downloaded = yield* updates.download;
+      if (manualDmg && downloaded.completed) yield* updates.install;
+    }
   } else if (updateState.status === "downloading") {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update downloading")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T3 Code is already downloading."))
-          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is already downloading.`),
+          ? m(msg("A new version of T3 Code S is already downloading."))
+          : m(msg`T3 Code S ${{ version: updateState.availableVersion }} is already downloading.`),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "downloaded") {
@@ -120,10 +131,17 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update ready")),
       message:
         version === null
-          ? m(msg("A new version of T3 Code is ready to install."))
-          : m(msg`T3 Code ${{ version }} is ready to install.`),
-      detail: m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
-      buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
+          ? m(msg("A new version of T3 Code S is ready to install."))
+          : m(msg`T3 Code S ${{ version }} is ready to install.`),
+      detail: manualDmg
+        ? m(msg("DMG saved to Downloads. Open it and replace T3 Code S manually."))
+        : m(msg("T3 Code S will restart to install it. Any running tasks will be interrupted.")),
+      buttons: [
+        manualDmg
+          ? m(msg("Show in Downloads"))
+          : m(msg({ context: "button, restarts the app" })`Restart`),
+        m(msg("Later")),
+      ],
       defaultId: 0,
       cancelId: 1,
     });

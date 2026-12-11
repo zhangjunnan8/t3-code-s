@@ -39,6 +39,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import { isT3CodeSVersion } from "@t3tools/shared/t3CodeSUpdates";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -234,7 +235,9 @@ function AboutVersionSection() {
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
     if (action === "download") {
-      void downloadLocalUpdate(bridge, { notifyDownloaded: false });
+      void downloadLocalUpdate(bridge, {
+        notifyDownloaded: updateState?.installationMode === "manual-dmg",
+      });
       return;
     }
 
@@ -243,12 +246,14 @@ function AboutVersionSection() {
       setIsUpdateActionPending(true);
       let confirmed = false;
       try {
-        confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(
-            updateState ?? { availableVersion: null, downloadedVersion: null },
-          ),
-          { initialFocus: "confirm" },
-        );
+        confirmed =
+          updateState?.installationMode === "manual-dmg" ||
+          (await ensureLocalApi().dialogs.confirm(
+            getDesktopUpdateInstallConfirmationMessage(
+              updateState ?? { availableVersion: null, downloadedVersion: null },
+            ),
+            { initialFocus: "confirm" },
+          ));
       } catch (error) {
         setIsUpdateActionPending(false);
         toastManager.add(
@@ -334,7 +339,11 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
+  const manualDmg = updateState?.installationMode === "manual-dmg";
+  const actionLabel: Record<string, string> = {
+    download: manualDmg ? gt`Download DMG` : gt`Download`,
+    install: manualDmg ? gt`Show in Downloads` : gt`Install`,
+  };
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -343,8 +352,9 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
-  const description =
-    action === "download" || action === "install"
+  const description = manualDmg
+    ? gt`Updates are saved to Downloads as a DMG. Open the disk image and replace T3 Code S manually.`
+    : action === "download" || action === "install"
       ? gt`Update available.`
       : (getDesktopUpdateDisabledReason(updateState, updatesDenial, messages) ??
         gt`Current version of the application.`);
@@ -374,7 +384,9 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge ? (
+      {hasDesktopBridge && isT3CodeSVersion(APP_VERSION) && updateState?.enabled ? (
+        <SettingsRow {...setting("update-track")} control={<span>T3 Code S</span>} />
+      ) : hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}
           description={
@@ -2553,7 +2565,7 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code S collects.`
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2568,7 +2580,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code S.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

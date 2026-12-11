@@ -50,7 +50,7 @@ export function AndroidUpdateSection() {
   const client = androidUpdates;
   const busy = isBusy();
   function failed(error: unknown) {
-    Dialog.alert(gt("Update failed"), error instanceof Error ? error.message : String(error));
+    Dialog.alert(gt`Update failed`, error instanceof Error ? error.message : String(error));
   }
   async function check() {
     if (isBusy()) return;
@@ -92,10 +92,8 @@ export function AndroidUpdateSection() {
       setState({ status: "ready" });
       if (result === "permission")
         Dialog.alert(
-          gt("Allow app updates"),
-          gt(
-            "Allow T3 Code S to install apps in Android settings, then return here and tap Install update again.",
-          ),
+          gt`Allow app updates`,
+          gt`Allow T3 Code S to install apps in Android settings, then return here and tap Install update again.`,
         );
     } catch (error) {
       setState({ status: "available" });
@@ -105,10 +103,10 @@ export function AndroidUpdateSection() {
   function editSource() {
     if (isBusy()) return;
     Dialog.prompt({
-      title: gt("Update source"),
-      message: gt("Use an HTTPS Android update manifest. Leave blank to restore GitHub Releases."),
+      title: gt`Update source`,
+      message: gt`Use an HTTPS Android update manifest. Leave blank to restore GitHub Releases.`,
       initialValue: current.source,
-      confirmText: gt("Save"),
+      confirmText: gt`Save`,
       onConfirm: async (value) => {
         if (isBusy()) return;
         try {
@@ -123,23 +121,23 @@ export function AndroidUpdateSection() {
   }
   const status =
     current.status === "checking"
-      ? gt("Checking…")
+      ? gt`Checking…`
       : current.status === "downloading"
-        ? gt("Downloading… {percent}%", { percent: current.progress })
+        ? gt`Downloading… ${{ percent: current.progress }}%`
         : current.status === "current"
-          ? gt("Up to date")
+          ? gt`Up to date`
           : current.status === "installing"
-            ? gt("Verifying update…")
+            ? gt`Verifying update…`
             : current.status === "ready"
-              ? gt("Update ready")
+              ? gt`Update ready`
               : current.update
-                ? gt("Version {version}", { version: current.update.versionName })
+                ? gt`Version ${{ version: current.update.versionName }}`
                 : undefined;
   return (
-    <SettingsSection title={gt("App updates")}>
+    <SettingsSection title={gt`App updates`}>
       <SettingsRow
         icon="arrow.clockwise"
-        label={gt("Check for updates")}
+        label={gt`Check for updates`}
         value={status}
         disabled={busy}
         onPress={() => void check()}
@@ -148,16 +146,14 @@ export function AndroidUpdateSection() {
         <SettingsRow
           icon="arrow.down.circle"
           disabled={busy}
-          label={current.status === "ready" ? gt("Install update") : gt("Download update")}
+          label={current.status === "ready" ? gt`Install update` : gt`Download update`}
           value={`${current.update.versionName} · ${(current.update.size / 1024 / 1024).toFixed(1)} MB`}
           onPress={() => {
             if (current.status === "ready")
               Dialog.confirm({
-                title: gt("Install update?"),
-                message: gt(
-                  "Android will ask you to confirm the update. Your app data will be kept.",
-                ),
-                confirmText: gt("Continue"),
+                title: gt`Install update?`,
+                message: gt`Android will ask you to confirm the update. Your app data will be kept.`,
+                confirmText: gt`Continue`,
                 onConfirm: () => void install(),
               });
             else void download();
@@ -166,7 +162,7 @@ export function AndroidUpdateSection() {
       ) : null}
       <SettingsRow
         icon="link"
-        label={gt("Update source")}
+        label={gt`Update source`}
         value={current.source}
         disabled={busy}
         onPress={editSource}

@@ -41,10 +41,11 @@ export function createPermanentThreadDeletion(deps: {
               .join("\n");
             Dialog.alert(
               m(msg("Could not delete thread")),
-              m(msg("T3 kept the thread. Removed {removed} of {total} bound CLI sessions."), {
-                removed: result.native.filter((entry) => entry.deleted).length,
-                total: result.native.length,
-              }) + (detail ? "\n" + detail : ""),
+              m(
+                msg`T3 kept the thread. Removed ${{
+                  removed: result.native.filter((entry) => entry.deleted).length,
+                }} of ${{ total: result.native.length }} bound CLI sessions.`,
+              ) + (detail ? "\n" + detail : ""),
             );
             return;
           }
