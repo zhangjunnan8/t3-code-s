@@ -39,6 +39,7 @@
         "t3-code-s-linux-update-feed.mjs",
         "t3-code-s-brand.mjs",
         "t3-code-s-i18n-sync.mjs",
+        "t3s/**/*.mjs",
         "linux-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
