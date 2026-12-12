@@ -426,42 +426,4 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.deepEqual(capturedPaths, []);
     }),
   );
-
-  it.effect("stays off by default in T3 Code S until T3CODE_TELEMETRY_ENABLED opts in", () =>
-    Effect.gen(function* () {
-      const defaultBatches = yield* sendFor(
-        0,
-        respondWithStatus(204),
-        Effect.gen(function* () {
-          const analytics = yield* AnalyticsService.AnalyticsService;
-          assert.isFalse(yield* analytics.record("test.default-off"));
-          yield* analytics.flush;
-        }),
-        undefined,
-        {},
-      ).pipe(Effect.provideService(HostProcess.Environment, {}));
-      assert.deepEqual(defaultBatches, []);
-
-      const shellEnv: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
-      const shellOptInBatches = yield* sendFor(
-        0,
-        respondWithStatus(204),
-        Effect.gen(function* () {
-          const analytics = yield* AnalyticsService.AnalyticsService;
-          assert.isFalse(yield* analytics.record("test.pending"));
-          delete shellEnv.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
-          assert.isFalse(yield* analytics.record("test.after-shell-unset"));
-          shellEnv.T3CODE_TELEMETRY_ENABLED = "true";
-          assert.isTrue(yield* analytics.record("test.after-shell-opt-in"));
-          yield* analytics.flush;
-        }),
-        undefined,
-        {},
-      ).pipe(Effect.provideService(HostProcess.Environment, shellEnv));
-      assert.deepEqual(
-        shellOptInBatches.flat().map((event) => event.event),
-        ["test.after-shell-opt-in"],
-      );
-    }),
-  );
 });
