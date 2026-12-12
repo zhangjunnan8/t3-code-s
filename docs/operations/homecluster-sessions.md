@@ -38,12 +38,14 @@ node scripts/build-t3-code-s-windows.mjs <同版win-unpacked路径> <新输出�
 
 默认清单为 `https://github.com/zhangjunnan8/t3-code-s/releases/download/update-feed/android-latest.json`，与 Windows `latest.yml` 分开。清单字段为 `schemaVersion:1`、`applicationId`、`versionName`、递增的 `versionCode`、`minSdk`、可选 `notes` 和 `files`。每个文件含 `abi`、HTTPS `url`、`size`、`sha256`。仅发布已构建架构；本版为 ARM64。下载和安装前会核验 APK 包名、原签名、原生架构、版本和摘要，拒绝降级。Expo/官方 OTA 继续关闭。
 
-维护版本号位于 `t3-code-s.config.json` 的 `androidVersion` / `androidVersionCode`。同步前保留 Android 副本中的 Better Auth 适配，不直接覆盖整个移动端源码目录。沿用 `E:/AndroidProjects/T3CodeS` 兼容入口和 `E:/AndroidDev` SDK/JBR/Gradle，执行顺序如下（`../t3-selfhost` 相对本仓库）：
+维护版本号单一来源为本仓库根目录 `t3-code-s.config.json` 的 `androidVersion` / `androidVersionCode`（`prepare-mobile.mjs` 与 `sync-mobile-s-features.mjs` 均读取该文件，缺失或非法会直接报错退出）。**每次跟随上游新的 Stable 基线升级时，由于移动端 JS/TS 源码、Expo SDK 及本地原生模块（Kotlin/C++）均可能变化，严禁在旧版 `android-native` 副本上做增量覆盖，必须从本仓库对应源码提交全新重建副本并重新运行 `expo prebuild`**。沿用 `E:/AndroidProjects/T3CodeS` 目录联接入口和 `E:/AndroidDev` SDK/JBR/Gradle，标准步骤如下（`../t3-selfhost` 相对本仓库）：
 
-1. 更新两个 Android 版本字段，运行 `node ../t3-selfhost/scripts/sync-mobile-s-features.mjs`，将维护的功能和必要合约接入 Android 副本。全新副本先按既有流程运行 `prepare-mobile.mjs`，不要对已适配副本重复执行它。
-2. 在维护源码和 Android 副本各自的 `apps/mobile` 包目录运行 `vp run i18n:generate`，再运行 `node ../t3-selfhost/scripts/translate-mobile-s.mjs`（此命令在本仓库根目录执行）。检查新增字符串和中文映射。
-3. 运行受影响测试与移动端类型检查。使用 `build-t3-code-s-android.ps1 -Architecture arm64-v8a -EvidenceDirectory <新证据目录>` 构建；版本字段和最终 APK 的签名、架构、大小及摘要都须核对。
-4. 先发布版本 APK、校验文件和 provenance，核对 GitHub 摘要，再更新 `update-feed/android-latest.json`。保留旧版本附件和 Windows 清单。更新测试使用隔离 AVD、临时 T3/CLI 目录和测试专用旧版本包，不改日常会话。
+1. **备份签名密钥与旧构建底稿**：先备份既有 `android-native/apps/mobile/android/app/debug.keystore` 到仓库外私有目录并核对证书 SHA-256 指纹（`fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`），再将旧 `android-native` 整体改名为 `android-native-<旧版本>-backup-<日期>` 保留（不删除），新建空 `android-native` 并确认 `E:/AndroidProjects/T3CodeS` 联接指向它。
+2. **导出干净源码并安装依赖**：从目标源码标签/提交导出无 `.git` 的干净工作树到新 `android-native`（Windows 下可用 `git clone --no-checkout --local` 加 `git config core.symlinks false && git checkout -f <提交>` 后移除 `.git`），使用仓库锁定的 Node 与 pnpm 版本执行 `pnpm install --frozen-lockfile`。
+3. **注入自建适配与校验翻译**：对全新副本**仅运行一次** `node ../t3-selfhost/scripts/prepare-mobile.mjs E:/AndroidProjects/T3CodeS <客户端公开配置.json>`（替换 Better Auth 原生登录适配、关闭官方 OTA 与崩溃遥测并排除 `expo-observe`、`expo-app-metrics`、`@clerk/expo`、`@clerk/expo-native-components` 原生自动链接），随后运行可重复的 `node ../t3-selfhost/scripts/sync-mobile-s-features.mjs` 与 `node ../t3-selfhost/scripts/patch-mobile-audit.mjs E:/AndroidProjects/T3CodeS`。本仓库在发布门禁中已由 `scripts/t3-code-s-i18n-sync.mjs` 生成完整翻译，无需再跑旧增量翻译脚本，直接运行 `node scripts/i18n-check.ts` 确认 0 差异即可。
+4. **重新生成原生工程并恢复签名**：在副本 `apps/mobile` 目录（设置 `APP_VARIANT=production`、`EXPO_NO_TELEMETRY=1`）运行 `pnpm exec expo prebuild --platform android --clean --no-install`，将第 1 步备份的 `debug.keystore` 覆盖放回 `apps/mobile/android/app/debug.keystore`，写入 `local.properties` 并运行 `node ../t3-selfhost/scripts/patch-mobile-android.mjs E:/AndroidProjects/T3CodeS`。核对 `android/app/build.gradle` 的 `applicationId`、`versionCode`、`versionName`、`signingConfigs` 以及 `expo-modules-autolinking resolve -p android --json` 排除结果。
+5. **测试、串行编译与校验**：运行移动端类型检查及 S 专项单测；使用 PowerShell 7 调用 `../t3-selfhost/scripts/build-t3-code-s-android.ps1` 依次构建 `x86_64`（如需模拟器测试）与 `arm64-v8a` 正式包（勿与模拟器并发构建）。对产物运行 `apksigner verify --print-certs`（证书 SHA-256 不一致必须立即停止）、`aapt2 dump badging` 以及解包 JS Bundle 的 `pnpm t3s:privacy-check`（要求 0 违规）。
+6. **发布与切换清单**：若 APK 由桌面同一源码标签原样构建，使用 `python ../t3-selfhost/scripts/publishing/publish.py --platforms android --release-tag v<桌面版本>` 将 APK、`.sha256`、`-android-provenance.json` 附加至对应桌面 Release，核对 GitHub 返回摘要后原子切换 `update-feed/android-latest.json`，并复核其余平台清单摘要未变。
 
 2026-12-05 的实现、66 项测试、模拟器删除/覆盖安装和构建来源见项目根目录 `diagnostics/android-s3-20261205/report.md`。UI/更新流程在 x86 模拟器验收，ARM64 手机包完成构建和签名核对，真实手机体验另行记录。
 
