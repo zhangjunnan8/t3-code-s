@@ -1,0 +1,50 @@
+{
+  "description": "Explicitly allowed bare 'T3 Code' occurrences in apps/{web,desktop,mobile}/src/**/*.{ts,tsx} (non-test, non-i18n).",
+  "entries": [
+    {
+      "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.ts",
+      "contains": "# Written by T3 Code: opens links in the AppImage without mounting it again.",
+      "reason": "Generated Linux URL-handler shell comment template matched by unit tests."
+    },
+    {
+      "file": "apps/mobile/src/features/threads/useFileChipShare.ts",
+      "contains": "\"Movies/T3 Code\" : \"Pictures/T3 Code\"",
+      "reason": "Matches native Android MediaStore folder written by T3NativeControlsModule.kt:184."
+    },
+    {
+      "file": "apps/mobile/src/lib/saveToMediaLibrary.ts",
+      "contains": "Pictures or Movies/T3 Code on Android",
+      "reason": "JSDoc comment documenting native Android MediaStore folder."
+    },
+    {
+      "file": "apps/mobile/src/state/mediaActions.ts",
+      "contains": "\"Movies/T3 Code\" : \"Pictures/T3 Code\"",
+      "reason": "Matches native Android MediaStore folder written by T3NativeControlsModule.kt:184."
+    },
+    {
+      "file": "apps/web/src/components/ProviderUpdateLaunchNotification.logic.ts",
+      "contains": "// A null command is an installer T3 Code runs itself",
+      "reason": "Source code comment."
+    },
+    {
+      "file": "apps/web/src/components/chat/useDraftEnvironmentRouting.ts",
+      "contains": "// Only a refresh confirms a base created outside T3 Code",
+      "reason": "Source code comment."
+    },
+    {
+      "file": "apps/web/src/components/settings/ProviderSetupSection.tsx",
+      "contains": "// Antigravity can also download a runtime T3 Code manages",
+      "reason": "Source code comment."
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "contains": "context=\"agent MCP server already added to T3 Code\"",
+      "reason": "Non-visible GT disambiguation context key; keeping upstream context preserves exact locale key hash."
+    },
+    {
+      "file": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "contains": "context=\"verb, adds an agent's MCP server to T3 Code\"",
+      "reason": "Non-visible GT disambiguation context key; keeping upstream context preserves exact locale key hash."
+    }
+  ]
+}

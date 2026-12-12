@@ -1,12 +1,17 @@
 // Repeatable T3 Code -> T3 Code S copy branding pass across upstream upgrades.
+// --apply (default): rewrites BRAND_COPY_FILES.
+// --check: checks BRAND_COPY_FILES AND full-scans apps/{web,desktop,mobile}/src/**/*.{ts,tsx}
+// (excluding tests and i18n/locales) against scripts/t3s/brand-ignore.json.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import product from "../t3-code-s.config.json" with { type: "json" };
+import ignoreConfig from "./t3s/brand-ignore.json" with { type: "json" };
 
 const checkOnly = process.argv.includes("--check");
 const root = NodeURL.fileURLToPath(new URL("../", import.meta.url));
 const brandPattern = /T3 Code(?! S)/g;
+const brandLineTest = /T3 Code(?! S)/;
 
 const BRAND_COPY_FILES = [
   "apps/desktop/src/app/DesktopApp.ts",
@@ -48,6 +53,7 @@ const BRAND_COPY_FILES = [
   "apps/mobile/src/features/browser/LocalPreviewRouteScreen.tsx",
   "apps/mobile/src/features/browser/TunnelWebView.tsx",
   "apps/mobile/src/features/cloud/ConnectOnboardingRouteScreen.tsx",
+  "apps/mobile/src/features/cloud/HostRequestsSection.tsx",
   "apps/mobile/src/features/connection/ConnectDeviceApprovalCoordinator.tsx",
   "apps/mobile/src/features/diagnostics/SettingsDiagnosticsRouteScreen.tsx",
   "apps/mobile/src/features/diagnostics/crash-log-model.ts",
@@ -58,7 +64,9 @@ const BRAND_COPY_FILES = [
   "apps/mobile/src/features/layout/workspace/WorkspaceListHeader.android.tsx",
   "apps/mobile/src/features/layout/workspace/WorkspaceListHeader.types.ts",
   "apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx",
+  "apps/mobile/src/features/read-aloud/playback.ts",
   "apps/mobile/src/features/settings/OutdatedServerUpdateSection.tsx",
+  "apps/mobile/src/features/settings/ReadAloudSection.tsx",
   "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx",
   "apps/mobile/src/features/settings/SettingsNotificationsRouteScreen.tsx",
   "apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx",
@@ -100,6 +108,7 @@ const BRAND_COPY_FILES = [
   "apps/web/src/components/T3AppIcon.tsx",
   "apps/web/src/components/auth/ConnectAgentSurface.tsx",
   "apps/web/src/components/chat/McpAppFrame.browser.test.tsx",
+  "apps/web/src/components/chat/McpSignInCard.tsx",
   "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
   "apps/web/src/components/chat/MessagesTimeline.logic.test.ts",
   "apps/web/src/components/chat/MessagesTimeline.logic.ts",
@@ -119,6 +128,7 @@ const BRAND_COPY_FILES = [
   "apps/web/src/components/chat/useSystemComposerBanners.tsx",
   "apps/web/src/components/clerk/MobileClientsUserProfilePage.logic.ts",
   "apps/web/src/components/clerk/MobileClientsUserProfilePage.tsx",
+  "apps/web/src/components/cloud/HostRequests.tsx",
   "apps/web/src/components/cloud/RelayClientInstallDialog.tsx",
   "apps/web/src/components/desktop/DesktopWebLinkCoordinator.browser.test.tsx",
   "apps/web/src/components/desktop/SshPasswordPromptDialog.tsx",
@@ -146,10 +156,14 @@ const BRAND_COPY_FILES = [
   "apps/web/src/components/settings/LabsSettingsPanel.tsx",
   "apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx",
   "apps/web/src/components/settings/LocalEnvironmentSetting.tsx",
+  "apps/web/src/components/settings/McpServerDialog.tsx",
   "apps/web/src/components/settings/MultipleAccountsNote.tsx",
   "apps/web/src/components/settings/NotificationSettings.tsx",
   "apps/web/src/components/settings/ProjectSettingsPanel.logic.test.ts",
   "apps/web/src/components/settings/ProviderSettingsForm.tsx",
+  "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
+  "apps/web/src/components/settings/ReadAloudSettingsSection.tsx",
+  "apps/web/src/components/settings/RenameEnvironmentDialog.tsx",
   "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
   "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
   "apps/web/src/components/settings/SecretsSettings.tsx",
@@ -160,6 +174,7 @@ const BRAND_COPY_FILES = [
   "apps/web/src/components/settings/ThemeImportDialog.browser.test.tsx",
   "apps/web/src/components/settings/ThemeImportDialog.tsx",
   "apps/web/src/components/settings/ThemePreviewCircles.tsx",
+  "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
   "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx",
   "apps/web/src/components/settings/providerStatus.ts",
   "apps/web/src/components/settings/scheduledTasksSettings.logic.test.ts",
@@ -229,6 +244,47 @@ const BRAND_COPY_FILES = [
   "packages/shared/src/usageLimits.ts",
 ];
 
+const EXCLUDED_DIRS = new Set(["i18n", "locales", "translations", "__tests__"]);
+const FULL_SCAN_ROOTS = ["apps/web/src", "apps/desktop/src", "apps/mobile/src"];
+
+const ignoreByFile = new Map();
+for (const entry of ignoreConfig.entries) {
+  const list = ignoreByFile.get(entry.file) ?? [];
+  list.push(entry.contains);
+  ignoreByFile.set(entry.file, list);
+}
+
+async function collectFullScanFiles(relDir, out) {
+  const absDir = NodePath.join(root, relDir);
+  const entries = await NodeFSP.readdir(absDir, { withFileTypes: true }).catch((err) => {
+    if (err && err.code === "ENOENT") return [];
+    throw err;
+  });
+  for (const ent of entries) {
+    if (ent.isDirectory()) {
+      if (EXCLUDED_DIRS.has(ent.name)) continue;
+      await collectFullScanFiles(`${relDir}/${ent.name}`, out);
+    } else if (/\.(ts|tsx)$/.test(ent.name) && !/\.(test|spec)\.(ts|tsx)$/.test(ent.name)) {
+      out.push(`${relDir}/${ent.name}`);
+    }
+  }
+}
+
+function applyBrandingToContent(rel, before) {
+  const allowedSubstrings = ignoreByFile.get(rel) ?? [];
+  if (allowedSubstrings.length === 0) {
+    return before.replace(brandPattern, product.name);
+  }
+  return before
+    .split("\n")
+    .map((line) =>
+      allowedSubstrings.some((sub) => line.includes(sub))
+        ? line
+        : line.replace(brandPattern, product.name),
+    )
+    .join("\n");
+}
+
 let changed = 0;
 let missing = 0;
 for (const rel of BRAND_COPY_FILES) {
@@ -242,7 +298,7 @@ for (const rel of BRAND_COPY_FILES) {
     console.warn("Skipped missing file:", rel);
     continue;
   }
-  const after = before.replace(brandPattern, product.name);
+  const after = applyBrandingToContent(rel, before);
   if (after !== before) {
     changed += 1;
     if (checkOnly) {
@@ -253,9 +309,34 @@ for (const rel of BRAND_COPY_FILES) {
   }
 }
 
+let fullScanViolations = 0;
+let scannedFilesCount = 0;
+if (checkOnly) {
+  const scanFiles = [];
+  for (const dir of FULL_SCAN_ROOTS) {
+    await collectFullScanFiles(dir, scanFiles);
+  }
+  scannedFilesCount = scanFiles.length;
+  for (const rel of scanFiles) {
+    const content = await NodeFSP.readFile(NodePath.join(root, rel), "utf8");
+    if (!brandLineTest.test(content)) continue;
+    const allowedSubstrings = ignoreByFile.get(rel) ?? [];
+    const lines = content.split("\n");
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      if (!brandLineTest.test(line)) continue;
+      if (allowedSubstrings.some((sub) => line.includes(sub))) continue;
+      fullScanViolations += 1;
+      console.error(`Unbranded source line: ${rel}:${index + 1}: ${line.trim()}`);
+    }
+  }
+}
+
 console.log(
-  `t3-code-s-brand (${checkOnly ? "check" : "apply"}): ${changed} file(s) ${checkOnly ? "need updates" : "updated"}, ${missing} missing.`,
+  checkOnly
+    ? `t3-code-s-brand (check): ${changed} listed file(s) need updates, ${fullScanViolations} full-scan violation(s) across ${scannedFilesCount} source files (${missing} missing).`
+    : `t3-code-s-brand (apply): ${changed} file(s) updated (${missing} missing).`,
 );
-if (checkOnly && changed > 0) {
+if (checkOnly && (changed > 0 || fullScanViolations > 0)) {
   process.exitCode = 1;
 }
