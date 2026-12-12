@@ -14,8 +14,16 @@ const getArg = (flag, fallback) => {
 };
 
 const baseRef = getArg("--base", "v0.1.15");
-const prevSRef = getArg("--prev-s", "t3s/src/0.1.14-nightly.20261130.5465-s.4");
+const prevSRef = getArg("--prev-s", "t3s/src/0.1.15-s.2");
 const skipGenerate = args.includes("--skip-generate");
+
+const S_ZH_OVERRIDES = new Map([
+  ["T3 Code S does not collect or upload usage data.", "T3 Code S 不收集或上传使用数据。"],
+  [
+    "T3 Code S does not collect or upload usage data. {telemetryOff}",
+    "T3 Code S 不收集或上传使用数据。{telemetryOff}",
+  ],
+]);
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
 const LOCALES = ["de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"];
@@ -153,6 +161,10 @@ for (const app of APPS) {
       const enVal = curEn[key];
       const canon = canonicalize(enVal);
       const oldKey = brandEnToBaseKey.get(canon);
+      if (locale === "zh" && S_ZH_OVERRIDES.has(canon)) {
+        curLocale[key] = stringToAstMatchingEn(S_ZH_OVERRIDES.get(canon), enVal);
+        continue;
+      }
       if (oldKey && baseLocale[oldKey] !== undefined) {
         curLocale[key] = brandTransformAst(baseLocale[oldKey]);
         continue;
