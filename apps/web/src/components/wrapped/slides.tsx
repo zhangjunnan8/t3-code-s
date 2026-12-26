@@ -1934,6 +1934,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
       >
         {scaled.map((machine, index) => {
           const side = vp.portrait ? !alone : alone;
+          const t3Share = format.percent(machine.t3Usd / machine.usd, locale);
           return (
             <div
               key={machine.id}
@@ -2003,8 +2004,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
                   <div style={{ color: "var(--hg-accent)" }}>
                     {machine.countsOtherTools ? (
                       <T>
-                        <Var>{format.percent(machine.t3Usd / machine.usd, locale)}</Var> in T3 Code
-                        S
+                        <Var>{t3Share}</Var> in T3 Code S
                       </T>
                     ) : (
                       <T>T3 Code S only</T>

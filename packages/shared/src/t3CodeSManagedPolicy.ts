@@ -14,8 +14,9 @@ export const T3_CODE_S_POLICY_PATH = "C:\\Program Files\\T3CodeS\\update-policy.
 export const readT3CodeSManagedPolicy = Effect.fn("readT3CodeSManagedPolicy")(function* (
   platform: NodeJS.Platform,
   knownDrivers: ReadonlyArray<string> = [],
+  checkRemote?: Parameters<typeof readManagedPolicy>[2],
 ) {
-  const found = yield* readManagedPolicy(platform, knownDrivers);
+  const found = yield* readManagedPolicy(platform, knownDrivers, checkRemote);
   if (platform !== "win32") return found;
   const legacyUpdates = found?.document.limits?.updates;
   const legacy =
