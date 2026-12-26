@@ -10,11 +10,12 @@ export function OfficeFilePreview(props: {
   readonly name: string;
   readonly kind: OfficePreviewKind;
   readonly sizeBytes?: number;
-  readonly isLocalFile?: boolean;
+  readonly isLocalFile?: boolean | undefined;
+  readonly allowLargeFile?: boolean | undefined;
   readonly onLoad?: () => void;
 }) {
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway;
+  const allowLargeFile = props.isLocalFile === true || props.allowLargeFile === true || loadAnyway;
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
       <OfficeViewer

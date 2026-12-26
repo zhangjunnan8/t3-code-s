@@ -1,7 +1,10 @@
 import { mSource } from "gt-react";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { resolveConfirmDialogCopy } from "./components/ConfirmDialogHost";
+import {
+  resolveConfirmDialogButtons,
+  resolveConfirmDialogCopy,
+} from "./components/ConfirmDialogHost";
 import {
   confirmDialogsFor,
   requestConfirmDialog,
@@ -68,6 +71,86 @@ describe("confirm dialog coordinator", () => {
     main.respond(main.read(), true);
     await expect(keep).resolves.toBe(true);
     closeMain();
+  });
+
+  it("propagates custom confirmLabel, cancelLabel, and default cancel initial focus", async () => {
+    const unregister = main.subscribe(() => {});
+    const pending = requireConfirmation(
+      requestConfirmDialog(
+        "Preview remote file?\nSource host: Mac Studio\nFile: dump.bin\nSize: 25.0 MB",
+        {
+          initialFocus: "cancel",
+          cancelLabel: "Cancel",
+          confirmLabel: "Continue preview",
+        },
+      ),
+    );
+
+    const shown = main.read();
+    expect(shown).toEqual({
+      status: "confirming",
+      message: "Preview remote file?\nSource host: Mac Studio\nFile: dump.bin\nSize: 25.0 MB",
+      variant: "default",
+      initialFocus: "cancel",
+      cancelLabel: "Cancel",
+      confirmLabel: "Continue preview",
+    });
+    expect(resolveConfirmDialogButtons(shown)).toEqual({
+      focusConfirm: false,
+      cancelLabel: "Cancel",
+      confirmLabel: "Continue preview",
+    });
+    expect(resolveConfirmDialogCopy(shown.status === "idle" ? "" : shown.message, mSource)).toEqual(
+      {
+        title: "Preview remote file?",
+        description: "Source host: Mac Studio\nFile: dump.bin\nSize: 25.0 MB",
+      },
+    );
+
+    main.respond(shown, false);
+    await expect(pending).resolves.toBe(false);
+    main.completeClose(main.read());
+    unregister();
+  });
+});
+
+describe("resolveConfirmDialogButtons", () => {
+  it("defaults focus to cancel unless initialFocus is confirm on a non-destructive dialog", () => {
+    expect(
+      resolveConfirmDialogButtons({
+        status: "confirming",
+        variant: "default",
+        initialFocus: undefined,
+      }),
+    ).toEqual({ focusConfirm: false, confirmLabel: undefined, cancelLabel: undefined });
+
+    expect(
+      resolveConfirmDialogButtons({
+        status: "confirming",
+        variant: "default",
+        initialFocus: "cancel",
+        cancelLabel: "Cancel",
+        confirmLabel: "Continue download",
+      }),
+    ).toEqual({ focusConfirm: false, confirmLabel: "Continue download", cancelLabel: "Cancel" });
+
+    expect(
+      resolveConfirmDialogButtons({
+        status: "confirming",
+        variant: "default",
+        initialFocus: "confirm",
+        confirmLabel: "Proceed",
+      }),
+    ).toEqual({ focusConfirm: true, confirmLabel: "Proceed", cancelLabel: undefined });
+
+    expect(
+      resolveConfirmDialogButtons({
+        status: "confirming",
+        variant: "destructive",
+        initialFocus: "confirm",
+        confirmLabel: "Delete",
+      }),
+    ).toEqual({ focusConfirm: false, confirmLabel: "Delete", cancelLabel: undefined });
   });
 });
 

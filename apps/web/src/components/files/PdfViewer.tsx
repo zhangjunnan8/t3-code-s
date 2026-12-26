@@ -272,6 +272,7 @@ export default function PdfViewer(props: {
   src: string;
   title: string;
   isLocalFile?: boolean | undefined;
+  allowLargeFile?: boolean | undefined;
   /** Raised when the connection came back: a document that had not loaded by then loads again. */
   reconnects?: number;
   positionKey?: string;
@@ -294,7 +295,7 @@ export default function PdfViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile || loadAnyway;
+  const allowLargeFile = props.isLocalFile === true || props.allowLargeFile === true || loadAnyway;
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [revision, setRevision] = useState(0);

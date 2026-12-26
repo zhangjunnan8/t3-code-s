@@ -1148,6 +1148,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
   },
   {
+    id: "remote-file-confirmation",
+    title: msg("Remote file confirmation threshold"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("Confirmations"),
+      msg("remote file large preview download copy threshold mb confirm ask before"),
+    ],
+  },
+  {
     id: "quit-confirmation",
     title: msg("Quit shortcut"),
     to: "/settings/general",

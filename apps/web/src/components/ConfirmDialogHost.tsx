@@ -1,3 +1,4 @@
+import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts/ipc";
 import { msg, T, useMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
@@ -58,6 +59,31 @@ export function resolveConfirmDialogCopy(
   };
 }
 
+export function resolveConfirmDialogButtons(
+  state:
+    | { readonly status: "idle" }
+    | {
+        readonly status: "confirming" | "closing";
+        readonly variant: ConfirmDialogVariant;
+        readonly initialFocus: ConfirmDialogOptions["initialFocus"];
+        readonly confirmLabel?: string | undefined;
+        readonly cancelLabel?: string | undefined;
+      },
+): {
+  readonly focusConfirm: boolean;
+  readonly confirmLabel: string | undefined;
+  readonly cancelLabel: string | undefined;
+} {
+  if (state.status === "idle") {
+    return { focusConfirm: false, confirmLabel: undefined, cancelLabel: undefined };
+  }
+  return {
+    focusConfirm: state.initialFocus === "confirm" && state.variant === "default",
+    confirmLabel: state.confirmLabel || undefined,
+    cancelLabel: state.cancelLabel || undefined,
+  };
+}
+
 export function ConfirmDialogHost() {
   const m = useMessages();
   const queue = confirmDialogsFor(useOwnerWindow());
@@ -65,7 +91,7 @@ export function ConfirmDialogHost() {
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
-  const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
+  const { focusConfirm, confirmLabel, cancelLabel } = resolveConfirmDialogButtons(state);
   const details = state.status === "idle" ? null : state.details;
   const onCancel = () => queue.respond(state, false);
   const onConfirm = () => queue.respond(state, true);
@@ -96,15 +122,15 @@ export function ConfirmDialogHost() {
         ) : null}
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>
-            <T>Cancel</T>
+            {cancelLabel ? cancelLabel : <T>Cancel</T>}
           </AlertDialogClose>
-          {focusConfirm && confirmVariant === "default" ? (
+          {focusConfirm ? (
             <AlertDialogAction onClick={onConfirm}>
-              <T>Confirm</T>
+              {confirmLabel ? confirmLabel : <T>Confirm</T>}
             </AlertDialogAction>
           ) : (
             <Button variant={confirmVariant} onClick={onConfirm}>
-              <T>Confirm</T>
+              {confirmLabel ? confirmLabel : <T>Confirm</T>}
             </Button>
           )}
         </AlertDialogFooter>

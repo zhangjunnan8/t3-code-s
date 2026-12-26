@@ -103,6 +103,7 @@ function PdfDocument(props: {
   title: string;
   documentKey: string;
   isLocalFile: boolean;
+  allowLargeFile: boolean;
   threadRef: ScopedThreadRef | undefined;
   reconnects: number;
   actions?: ReactNode;
@@ -114,6 +115,7 @@ function PdfDocument(props: {
       src={props.src}
       title={props.title}
       isLocalFile={props.isLocalFile}
+      allowLargeFile={props.allowLargeFile}
       positionKey={props.documentKey}
       initialView={view}
       onViewChange={setView}
@@ -129,6 +131,7 @@ function PdfDocumentRevision(props: {
   src: string;
   title: string;
   isLocalFile: boolean;
+  allowLargeFile: boolean;
   positionKey: string;
   initialView: PdfViewState;
   onViewChange: (view: PdfViewState) => void;
@@ -159,6 +162,7 @@ function PdfDocumentRevision(props: {
         src={props.src}
         title={props.title}
         isLocalFile={props.isLocalFile}
+        allowLargeFile={props.allowLargeFile}
         positionKey={props.positionKey}
         reconnects={props.reconnects}
         initialView={props.initialView}
@@ -180,7 +184,8 @@ export function BrowserDocumentFrame(props: {
   readonly src: string;
   readonly title: string;
   readonly pdf: boolean;
-  readonly isLocalFile?: boolean;
+  readonly isLocalFile?: boolean | undefined;
+  readonly allowLargeFile?: boolean | undefined;
   readonly htmlRender?: boolean;
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
@@ -200,6 +205,7 @@ export function BrowserDocumentFrame(props: {
       key={props.documentId ?? key}
       documentKey={key}
       isLocalFile={props.isLocalFile === true || props.src.startsWith("blob:")}
+      allowLargeFile={props.allowLargeFile === true}
       src={props.src}
       title={props.title}
       threadRef={props.threadRef}

@@ -4,9 +4,10 @@ import type { DesktopCopyFileInput } from "@t3tools/contracts/ipc";
 import { fileBasename, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { type M, msg, useMessages } from "gt-react";
 
-import { readHostEnvironmentId } from "~/state/primaryEnvironment";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { toastManager } from "../ui/toast";
+import { isRemoteFileEnvironment, runGuardedRemoteFileAction } from "./remoteFileTransferGuard";
 import { useFileUrl } from "./useFileUrl";
 
 /** Only the desktop app can put a file itself on the OS clipboard; a browser tab cannot. */
@@ -17,16 +18,23 @@ export function canCopyFiles(): boolean {
 // Resolving a slow remote file must not overwrite a copy the user made after it.
 let latestCopy = 0;
 
-/** Copies the file and reports it in a toast, at once for a file that has to download first. */
-export async function copyFileToClipboard(
+export interface CopyFileToClipboardOptions {
+  readonly fileName?: string | undefined;
+  readonly targetKey?: string | undefined;
+  readonly knownSizeBytes?: number | undefined;
+  readonly locale?: string | undefined;
+}
+
+async function performCopyFileToClipboard(
   m: M,
   environmentId: EnvironmentId | null,
-  source: () => Promise<Omit<DesktopCopyFileInput, "environmentId">>,
+  isRemote: boolean,
+  getFile: () => Promise<Omit<DesktopCopyFileInput, "environmentId">>,
 ): Promise<void> {
   const copy = ++latestCopy;
   let toast: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  if (environmentId === null || environmentId !== readHostEnvironmentId()) {
+  if (environmentId === null || isRemote) {
     toast = toastManager.add({
       type: "loading",
       title: m(msg("Downloading file…")),
@@ -39,7 +47,7 @@ export async function copyFileToClipboard(
     }, 300);
   }
   try {
-    const file = await source();
+    const file = await getFile();
     const result =
       copy === latestCopy
         ? await window.desktopBridge?.copyFile?.({ ...file, environmentId })
@@ -81,16 +89,81 @@ export async function copyFileToClipboard(
   }
 }
 
+/** Copies the file and reports it in a toast, at once for a file that has to download first. */
+export async function copyFileToClipboard(
+  m: M,
+  environmentId: EnvironmentId | null,
+  source: () => Promise<Omit<DesktopCopyFileInput, "environmentId">>,
+  options?: CopyFileToClipboardOptions,
+): Promise<void> {
+  const isRemote = environmentId !== null && isRemoteFileEnvironment(environmentId);
+  if (!isRemote || environmentId === null) {
+    await performCopyFileToClipboard(m, environmentId, false, source);
+    return;
+  }
+
+  let resolvedFile: Omit<DesktopCopyFileInput, "environmentId"> | null = null;
+  try {
+    await runGuardedRemoteFileAction({
+      intent: "download",
+      environmentId,
+      targetKey: options?.targetKey ?? options?.fileName ?? "copy-file",
+      fileName: options?.fileName ?? "",
+      getFileName: () => resolvedFile?.name || options?.fileName || "",
+      knownSizeBytes: options?.knownSizeBytes,
+      messages: m,
+      locale: options?.locale,
+      resolveUrl: async () => {
+        resolvedFile = await source();
+        return resolvedFile.url;
+      },
+      action: async () => {
+        await performCopyFileToClipboard(m, environmentId, true, async () => {
+          return resolvedFile ?? (await source());
+        });
+      },
+    });
+  } catch (cause) {
+    toastManager.add({
+      type: "error",
+      title: m(msg("Could not copy file")),
+      description: errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
+    });
+  }
+}
+
 /** Null where copying cannot work, so callers hide the action. */
 export function useFileCopy(environmentId: EnvironmentId | null) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const fileUrl = useFileUrl(environmentId);
   if (fileUrl === null || !canCopyFiles()) return null;
-  return (cwd: string, filePath: string | Promise<string>) =>
-    void copyFileToClipboard(m, environmentId, async () => {
-      const requested = await filePath;
+  return (cwd: string, filePath: string | Promise<string>) => {
+    const startCopy = (requested: string) => {
       const path = resolveWorkspaceFilePath(requested, cwd);
-      const url = await fileUrl(cwd, requested);
-      return { path, url, name: fileBasename(path) };
-    });
+      const name = fileBasename(path);
+      return copyFileToClipboard(
+        m,
+        environmentId,
+        async () => {
+          const url = await fileUrl(cwd, requested);
+          return { path, url, name };
+        },
+        { fileName: name, targetKey: path, locale },
+      );
+    };
+    if (typeof filePath === "string") {
+      void startCopy(filePath);
+      return;
+    }
+    void Promise.resolve(filePath)
+      .then(startCopy)
+      .catch((cause: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not copy file")),
+          description: errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
+        });
+      });
+  };
 }

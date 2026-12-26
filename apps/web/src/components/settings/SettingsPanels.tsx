@@ -20,6 +20,8 @@ import {
   IDLE_COMPACTION_MODES,
   globalIdleCompaction,
   DEFAULT_UNIFIED_SETTINGS,
+  MAX_REMOTE_FILE_CONFIRM_THRESHOLD_MB,
+  MIN_REMOTE_FILE_CONFIRM_THRESHOLD_MB,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   SidebarProjectSortOrder,
@@ -101,6 +103,7 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -672,6 +675,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
       ? [gt`Delete confirmation`]
       : []),
+    ...(settings.remoteFileConfirmThresholdMb !==
+    DEFAULT_UNIFIED_SETTINGS.remoteFileConfirmThresholdMb
+      ? [gt`Remote file confirmation threshold`]
+      : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
@@ -794,6 +801,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
+      remoteFileConfirmThresholdMb: DEFAULT_UNIFIED_SETTINGS.remoteFileConfirmThresholdMb,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
@@ -883,6 +891,101 @@ function AutoSettleDaysInput({
       }}
       aria-label={gt`Days of inactivity before auto-settle`}
     />
+  );
+}
+
+function RemoteFileConfirmThresholdInput({
+  value,
+  onCommit,
+}: {
+  value: number;
+  onCommit: (thresholdMb: number) => void;
+}) {
+  const gt = useGT();
+  const [state, setState] = useState<{
+    readonly saved: number;
+    readonly draft: string;
+    readonly dirty: boolean;
+  }>(() => ({ saved: value, draft: String(value), dirty: false }));
+  const synced =
+    state.saved === value
+      ? state
+      : {
+          saved: value,
+          draft: state.dirty ? state.draft : String(value),
+          dirty: state.dirty,
+        };
+  if (synced !== state) setState(synced);
+
+  const commit = () => {
+    const trimmed = synced.draft.trim();
+    if (trimmed === "") {
+      setState({ saved: value, draft: String(value), dirty: false });
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setState({ saved: value, draft: String(value), dirty: false });
+      return;
+    }
+    const clamped = Math.min(
+      MAX_REMOTE_FILE_CONFIRM_THRESHOLD_MB,
+      Math.max(MIN_REMOTE_FILE_CONFIRM_THRESHOLD_MB, Math.trunc(parsed)),
+    );
+    setState({ saved: clamped, draft: String(clamped), dirty: false });
+    if (clamped !== value) {
+      onCommit(clamped);
+    }
+  };
+
+  return (
+    <InputGroup className="w-full sm:w-28">
+      <InputGroupInput
+        size="sm"
+        type="number"
+        inputMode="numeric"
+        step={1}
+        min={MIN_REMOTE_FILE_CONFIRM_THRESHOLD_MB}
+        max={MAX_REMOTE_FILE_CONFIRM_THRESHOLD_MB}
+        value={synced.draft}
+        onChange={(event) => {
+          const nextDraft = event.target.value;
+          const trimmed = nextDraft.trim();
+          if (/^\d+$/.test(trimmed)) {
+            const parsed = Number(trimmed);
+            if (
+              Number.isInteger(parsed) &&
+              parsed >= MIN_REMOTE_FILE_CONFIRM_THRESHOLD_MB &&
+              parsed <= MAX_REMOTE_FILE_CONFIRM_THRESHOLD_MB
+            ) {
+              setState({ saved: parsed, draft: nextDraft, dirty: true });
+              if (parsed !== value) {
+                onCommit(parsed);
+              }
+              return;
+            }
+          }
+          setState({ saved: value, draft: nextDraft, dirty: true });
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) {
+            if (event.key === "Escape") event.stopPropagation();
+            return;
+          }
+          if (event.key === "Enter") commit();
+          if (event.key === "Escape" && synced.dirty) {
+            event.preventDefault();
+            event.stopPropagation();
+            setState({ saved: value, draft: String(value), dirty: false });
+          }
+        }}
+        aria-label={gt`Remote file confirmation threshold in MB`}
+      />
+      <InputGroupAddon align="inline-end">
+        <span className="text-xs text-muted-foreground">MB</span>
+      </InputGroupAddon>
+    </InputGroup>
   );
 }
 
@@ -1169,6 +1272,37 @@ export function GeneralSettingsPanel() {
                 updateSettings({ confirmTerminalClose: Boolean(checked) })
               }
               aria-label={gt`Confirm terminal closing`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("remote-file-confirmation")}
+          description={
+            <T>
+              Skip confirmation for remote files smaller than this size. Set to 0 to always confirm.
+              Local files are not affected.
+            </T>
+          }
+          resetAction={
+            settings.remoteFileConfirmThresholdMb !==
+            DEFAULT_UNIFIED_SETTINGS.remoteFileConfirmThresholdMb ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset remote file confirmation threshold to default`}
+                onClick={() =>
+                  updateSettings({
+                    remoteFileConfirmThresholdMb:
+                      DEFAULT_UNIFIED_SETTINGS.remoteFileConfirmThresholdMb,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <RemoteFileConfirmThresholdInput
+              value={settings.remoteFileConfirmThresholdMb}
+              onCommit={(remoteFileConfirmThresholdMb) =>
+                updateSettings({ remoteFileConfirmThresholdMb })
+              }
             />
           }
         />

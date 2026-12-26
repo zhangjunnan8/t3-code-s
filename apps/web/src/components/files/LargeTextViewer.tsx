@@ -86,7 +86,8 @@ export default function LargeTextViewer(props: {
   readonly text?: string;
   readonly truncated?: boolean;
   readonly sizeBytes?: number;
-  readonly isLocalFile?: boolean;
+  readonly isLocalFile?: boolean | undefined;
+  readonly allowLargeFile?: boolean | undefined;
   readonly onRetry?: () => void;
   readonly onLoad?: () => void;
   readonly onDownloadError?: () => void;
@@ -113,7 +114,7 @@ export default function LargeTextViewer(props: {
   const [pages, setPages] = useState(initial?.pages ?? new Map<number, string[][]>());
   const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway;
+  const allowLargeFile = props.isLocalFile === true || props.allowLargeFile === true || loadAnyway;
   const worker = useRef<Worker | null>(null);
   const workerReady = useRef(false);
   const clipboardSession = useRef<{ writing: boolean; staged?: string }>({ writing: false });

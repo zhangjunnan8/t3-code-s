@@ -17,7 +17,8 @@ export default function PreviewImageContent(props: {
   readonly name: string;
   readonly mimeType?: string;
   readonly onError?: (message: string) => void;
-  readonly isLocalFile?: boolean;
+  readonly isLocalFile?: boolean | undefined;
+  readonly allowLargeFile?: boolean | undefined;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -25,7 +26,11 @@ export default function PreviewImageContent(props: {
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway || props.src.startsWith("blob:");
+  const allowLargeFile =
+    props.isLocalFile === true ||
+    props.allowLargeFile === true ||
+    loadAnyway ||
+    props.src.startsWith("blob:");
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0, src: props.src });
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);

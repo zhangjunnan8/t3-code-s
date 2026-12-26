@@ -72,7 +72,7 @@ import {
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
-import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { resolveAssetUrl, useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
@@ -109,7 +109,7 @@ import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/envi
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
-import { useEnvironmentScope } from "~/state/session";
+import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
@@ -119,6 +119,14 @@ import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
+import { RemoteFilePreviewCancelled } from "./RemoteFilePreviewCancelled";
+import {
+  guardRemoteFileTransfer,
+  isRemoteFileEnvironment,
+  runGuardedRemoteFileAction,
+  shouldConfirmRemoteFileTransfer,
+  useIsRemoteFileEnvironment,
+} from "./remoteFileTransferGuard";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
@@ -244,6 +252,7 @@ function WorkspaceImagePreview(props: {
   readonly alt: string;
   readonly workspaceMutationId: string | null;
   readonly refreshRevision: number;
+  readonly allowLargeFile?: boolean;
 }) {
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
@@ -293,7 +302,13 @@ function WorkspaceImagePreview(props: {
   return assetUrl._tag === "Success" && imageUrl !== null ? (
     <MediaActions source={actionsSource}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} isLocalFile={isLocalFile} />
+        <PreviewImage
+          key={imageUrl}
+          src={imageUrl}
+          name={props.alt}
+          isLocalFile={isLocalFile}
+          allowLargeFile={props.allowLargeFile}
+        />
       </div>
     </MediaActions>
   ) : (
@@ -358,6 +373,7 @@ export function WorkspaceBrowserPreview(props: {
   readonly workspaceMutationId: string | null;
   readonly refreshRevision?: number;
   readonly hideSave?: boolean;
+  readonly allowLargeFile?: boolean;
 }) {
   const messages = useMessages();
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
@@ -449,6 +465,7 @@ export function WorkspaceBrowserPreview(props: {
       title={props.title}
       pdf={pdf}
       isLocalFile={isLocalFile}
+      allowLargeFile={props.allowLargeFile}
       threadRef={props.threadRef}
       pdfActions={
         props.hideSave ? null : (
@@ -467,20 +484,22 @@ function WorkspaceFileSaveAction(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: AssetResource;
   readonly name: string;
+  readonly sizeBytes?: number | undefined;
 }) {
   const m = useMessages();
   const gt = useGT();
+  const locale = useFormattingLocale();
   const [saving, setSaving] = useState(false);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, props.resource);
+  const fileName = props.name.split(/[\\/]/).at(-1) || props.name;
+  const knownSizeBytes =
+    props.sizeBytes !== undefined && props.sizeBytes > 0 ? props.sizeBytes : undefined;
   return (
     <FileSurfaceAction
       label={saving ? gt`Preparing file…` : gt`Save file`}
       disabled={saving}
       onPress={() => {
-        setSaving(true);
-        void (async () => {
-          const url = await refreshAssetUrl();
-          if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
+        const downloadFromUrl = async (url: string) => {
           const response = await fetch(url);
           if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
           // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
@@ -488,8 +507,45 @@ function WorkspaceFileSaveAction(props: {
           setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
           const anchor = document.createElement("a");
           anchor.href = downloadUrl;
-          anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
+          anchor.download = fileName;
           anchor.click();
+        };
+        if (isRemoteFileEnvironment(props.environmentId)) {
+          void runGuardedRemoteFileAction({
+            intent: "download",
+            environmentId: props.environmentId,
+            targetKey: JSON.stringify(props.resource),
+            fileName,
+            knownSizeBytes,
+            messages: m,
+            locale,
+            resolveUrl: async () => {
+              const url = await refreshAssetUrl();
+              if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
+              return url;
+            },
+            action: async (decision) => {
+              setSaving(true);
+              await (async () => {
+                const url = decision.resolvedUrl ?? (await refreshAssetUrl());
+                if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
+                await downloadFromUrl(url);
+              })().finally(() => setSaving(false));
+            },
+          }).catch((cause: unknown) =>
+            toastManager.add({
+              type: "error",
+              title: gt`Could not save file`,
+              description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
+            }),
+          );
+          return;
+        }
+        setSaving(true);
+        void (async () => {
+          const url = await refreshAssetUrl();
+          if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
+          await downloadFromUrl(url);
         })()
           .catch((cause: unknown) =>
             toastManager.add({
@@ -629,6 +685,7 @@ function WorkspaceDocumentPreview(props: {
   readonly refreshRevision: number;
   readonly actionsTarget: HTMLElement | null | undefined;
   readonly hideSave: boolean;
+  readonly allowLargeFile?: boolean;
 }) {
   const resource =
     props.draft && props.document
@@ -677,6 +734,8 @@ function WorkspaceDocumentPreview(props: {
       sourceOnly={props.sourceOnly}
       actionsTarget={props.actionsTarget}
       hideSave={props.hideSave}
+      allowLargeFile={props.allowLargeFile}
+      skipRemotePreviewGuard
     />
   );
 }
@@ -1634,7 +1693,8 @@ function FilePreviewPanelContent({
     );
   };
   const gt = useGT();
-  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
+  const formattingLocale = useFormattingLocale();
+  const sizeFormat = new Intl.NumberFormat(formattingLocale);
   const m = useMessages();
   const { resolvedTheme } = useTheme();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -1676,14 +1736,190 @@ function FilePreviewPanelContent({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const isRemoteEnvironment = useIsRemoteFileEnvironment(environmentId);
+  const remoteThresholdMb = useClientSettings((settings) => settings.remoteFileConfirmThresholdMb);
+  const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+  const keptDocuments = attachment === undefined ? (keptDocumentPaths ?? []) : [];
+  const keptScopeKey = `${environmentId}:${cwd}`;
+  const [approvedKeptDocs, setApprovedKeptDocs] = useState<{
+    readonly scopeKey: string;
+    readonly paths: ReadonlyMap<string, boolean>;
+  }>(() => ({ scopeKey: keptScopeKey, paths: new Map() }));
+  const prunedApprovedKeptDocs = (() => {
+    if (approvedKeptDocs.scopeKey !== keptScopeKey) return null;
+    const keptDocSet = new Set(keptDocuments);
+    let needsPrune = false;
+    for (const path of approvedKeptDocs.paths.keys()) {
+      if (!keptDocSet.has(path)) {
+        needsPrune = true;
+        break;
+      }
+    }
+    if (!needsPrune) return approvedKeptDocs;
+    const next = new Map<string, boolean>();
+    for (const [path, allow] of approvedKeptDocs.paths) {
+      if (keptDocSet.has(path)) next.set(path, allow);
+    }
+    return { scopeKey: keptScopeKey, paths: next };
+  })();
+  if (prunedApprovedKeptDocs === null) {
+    setApprovedKeptDocs({ scopeKey: keptScopeKey, paths: new Map() });
+  } else if (prunedApprovedKeptDocs !== approvedKeptDocs) {
+    setApprovedKeptDocs(prunedApprovedKeptDocs);
+  }
+  const activeApprovedKeptDocs = prunedApprovedKeptDocs?.paths ?? new Map<string, boolean>();
+  const absolutePathForGuard =
+    relativePath && attachment === undefined ? resolvePathLinkTarget(relativePath, cwd) : null;
+  const alreadyApprovedKeptDoc =
+    isRemoteEnvironment &&
+    attachment === undefined &&
+    relativePath !== null &&
+    keptDocuments.includes(relativePath) &&
+    activeApprovedKeptDocs.has(relativePath);
+  const needsRemotePreviewGuard =
+    isRemoteEnvironment &&
+    relativePath !== null &&
+    (attachment !== undefined || (canReadFiles && folderTrail === undefined)) &&
+    !alreadyApprovedKeptDoc;
+  const remoteKnownSizeBytes =
+    attachment !== undefined && attachment.sizeBytes > 0 ? attachment.sizeBytes : undefined;
+  const remoteTargetKey =
+    attachment !== undefined
+      ? `attachment:${attachment.id}`
+      : (absolutePathForGuard ?? relativePath ?? "");
+  const remoteFileName =
+    attachment !== undefined
+      ? attachment.name
+      : relativePath?.split(/[\\/]/).at(-1) || relativePath || "";
+  const remoteGuardKey = needsRemotePreviewGuard
+    ? JSON.stringify([environmentId, remoteTargetKey, fileRefreshRevision])
+    : null;
+  const autoApprovedRemotePreview =
+    needsRemotePreviewGuard &&
+    remoteKnownSizeBytes !== undefined &&
+    !shouldConfirmRemoteFileTransfer(remoteKnownSizeBytes, remoteThresholdMb);
+  const [remoteGuardState, setRemoteGuardState] = useState<
+    | {
+        readonly key: string;
+        readonly status: "approved";
+        readonly allowLargeFile: boolean;
+        readonly notFoundFallback?: boolean | undefined;
+      }
+    | {
+        readonly key: string;
+        readonly status: "cancelled";
+        readonly hostName: string;
+        readonly fileName: string;
+        readonly sizeBytes?: number | undefined;
+      }
+    | null
+  >(null);
+  const activeRemoteGuard =
+    remoteGuardKey !== null && remoteGuardState?.key === remoteGuardKey ? remoteGuardState : null;
+  const remotePreviewCancelled =
+    needsRemotePreviewGuard &&
+    !autoApprovedRemotePreview &&
+    activeRemoteGuard?.status === "cancelled";
+  const remotePreviewChecking =
+    needsRemotePreviewGuard && !autoApprovedRemotePreview && activeRemoteGuard === null;
+  const remotePreviewBlocked = remotePreviewChecking || remotePreviewCancelled;
+  const remotePreviewAllowLargeFile =
+    !isRemoteEnvironment ||
+    (alreadyApprovedKeptDoc && relativePath !== null
+      ? (activeApprovedKeptDocs.get(relativePath) ?? true)
+      : autoApprovedRemotePreview ||
+        (activeRemoteGuard?.status === "approved" && activeRemoteGuard.allowLargeFile));
+  const runRemotePreviewGuard = useEffectEvent(async () => {
+    if (relativePath === null) return null;
+    const resource: AssetResource | null =
+      attachment !== undefined
+        ? {
+            _tag: "attachment",
+            attachmentId: attachment.id,
+            fileName: attachment.name,
+            mimeType: attachment.mimeType,
+            disposition: "inline",
+          }
+        : absolutePathForGuard !== null
+          ? largeFileResource(threadRef, absolutePathForGuard, draft ? cwd : null)
+          : null;
+    return guardRemoteFileTransfer({
+      intent: "preview",
+      environmentId,
+      targetKey: remoteTargetKey,
+      fileName: remoteFileName,
+      knownSizeBytes: remoteKnownSizeBytes,
+      allowNotFoundFallback: attachment === undefined,
+      messages: m,
+      locale: formattingLocale,
+      resolveUrl:
+        resource === null
+          ? undefined
+          : async () => {
+              const httpBaseUrl =
+                readPreparedConnection(environmentId)?.httpBaseUrl ?? environmentHttpBaseUrl;
+              if (!httpBaseUrl) return null;
+              const result = await createAssetUrl({ environmentId, input: { resource } });
+              if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+            },
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes remote file metadata via HEAD and prompts before reading or mounting remote preview viewers
+  useEffect(() => {
+    if (!remotePreviewChecking || remoteGuardKey === null) return;
+    let cancelled = false;
+    void runRemotePreviewGuard().then((decision) => {
+      if (cancelled || !decision) return;
+      if (!decision.allowed) {
+        setRemoteGuardState({
+          key: remoteGuardKey,
+          status: "cancelled",
+          hostName: decision.hostName,
+          fileName: decision.fileName,
+          sizeBytes: decision.sizeBytes,
+        });
+        return;
+      }
+      if (
+        attachment === undefined &&
+        relativePath !== null &&
+        !decision.notFoundFallback &&
+        keptDocuments.includes(relativePath)
+      ) {
+        setApprovedKeptDocs((current) => {
+          const base =
+            current.scopeKey === keptScopeKey ? current.paths : new Map<string, boolean>();
+          const next = new Map(base);
+          next.set(relativePath, decision.allowLargeFile);
+          return { scopeKey: keptScopeKey, paths: next };
+        });
+      }
+      setRemoteGuardState({
+        key: remoteGuardKey,
+        status: "approved",
+        allowLargeFile: decision.allowLargeFile,
+        notFoundFallback: decision.notFoundFallback,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    remotePreviewChecking,
+    remoteGuardKey,
+    attachment,
+    relativePath,
+    keptDocuments,
+    keptScopeKey,
+  ]);
   const file = useProjectFileQuery(
     environmentId,
     cwd,
     relativePath,
-    attachment === undefined && relativePath !== null,
+    attachment === undefined && relativePath !== null && !remotePreviewBlocked,
     m,
   );
-  const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
@@ -1766,6 +2002,7 @@ function FilePreviewPanelContent({
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
+    !remotePreviewBlocked &&
     renderedMode !== null &&
     // HTML keeps it: it swaps in the browser preview, which the document preview cannot.
     (isHtml || !rendersDocumentPreview) &&
@@ -1781,6 +2018,7 @@ function FilePreviewPanelContent({
     !isDocument;
   const mayOpenEditor =
     previewPath !== null &&
+    !remotePreviewBlocked &&
     !isHostFile &&
     canWriteFiles &&
     file.error === null &&
@@ -1882,6 +2120,7 @@ function FilePreviewPanelContent({
     canOperatePreview &&
     previewPath !== null &&
     attachment === undefined &&
+    !remotePreviewBlocked &&
     !isVideo &&
     previewAvailable &&
     isBrowserPreviewFile(previewPath);
@@ -1916,6 +2155,7 @@ function FilePreviewPanelContent({
     canReadFiles &&
       attachment === undefined &&
       relativePath !== null &&
+      !remotePreviewBlocked &&
       // Skip mutation reads for media and documents; folders still detect conversion to files.
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
       !selectedFilePending
@@ -2012,8 +2252,10 @@ function FilePreviewPanelContent({
   }
 
   const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
-  const keptDocuments = attachment === undefined ? (keptDocumentPaths ?? []) : [];
-  const showsKeptDocument = previewPath !== null && keptDocuments.includes(previewPath);
+  const visibleKeptDocuments = isRemoteEnvironment
+    ? keptDocuments.filter((path) => activeApprovedKeptDocs.has(path))
+    : keptDocuments;
+  const showsKeptDocument = previewPath !== null && visibleKeptDocuments.includes(previewPath);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {showsHeader ? (
@@ -2114,6 +2356,7 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               draftCwd={draft ? cwd : null}
               name={relativePath}
+              sizeBytes={file.data?.byteLength}
               copyContents={copyLargeText}
               hideSave={savesSelection}
             />
@@ -2214,7 +2457,7 @@ function FilePreviewPanelContent({
       <div
         className={cn(
           "flex min-h-0 flex-1 overflow-hidden",
-          keptDocuments.length > 0 && "relative",
+          visibleKeptDocuments.length > 0 && "relative",
         )}
       >
         <div
@@ -2222,14 +2465,14 @@ function FilePreviewPanelContent({
             "min-w-0 flex-1 flex-col overflow-hidden",
             previewPath
               ? "flex"
-              : keptDocuments.length > 0
+              : visibleKeptDocuments.length > 0
                 ? // Kept documents need a laid-out box while the explorer has the panel.
                   "pointer-events-none invisible absolute inset-0 flex"
                 : "hidden",
-            keptDocuments.length > 0 && previewPath && "relative",
+            visibleKeptDocuments.length > 0 && previewPath && "relative",
           )}
         >
-          {keptDocuments.map((path) => {
+          {visibleKeptDocuments.map((path) => {
             const shown = path === previewPath;
             return (
               <KeptWorkspaceDocument
@@ -2254,6 +2497,9 @@ function FilePreviewPanelContent({
                     // Only the shown document draws its actions in the panel's header.
                     actionsTarget={showsHeader ? (shown ? documentActionsSlot : null) : undefined}
                     hideSave={savesSelection}
+                    allowLargeFile={
+                      !isRemoteEnvironment || (activeApprovedKeptDocs.get(path) ?? true)
+                    }
                   />
                 )}
               </KeptWorkspaceDocument>
@@ -2273,7 +2519,38 @@ function FilePreviewPanelContent({
               onFocus={() => queueMicrotask(focusEditorFromContent)}
             />
           ) : null}
-          {isFolder || showsKeptDocument ? null : relativePath && attachment ? (
+          {isFolder || showsKeptDocument ? null : remotePreviewCancelled ? (
+            <RemoteFilePreviewCancelled
+              hostName={activeRemoteGuard.hostName}
+              fileName={activeRemoteGuard.fileName}
+              sizeBytes={activeRemoteGuard.sizeBytes}
+              onContinue={() => {
+                if (remoteGuardKey === null) return;
+                if (
+                  attachment === undefined &&
+                  relativePath !== null &&
+                  keptDocuments.includes(relativePath)
+                ) {
+                  setApprovedKeptDocs((current) => {
+                    const base =
+                      current.scopeKey === keptScopeKey
+                        ? current.paths
+                        : new Map<string, boolean>();
+                    const next = new Map(base);
+                    next.set(relativePath, true);
+                    return { scopeKey: keptScopeKey, paths: next };
+                  });
+                }
+                setRemoteGuardState({
+                  key: remoteGuardKey,
+                  status: "approved",
+                  allowLargeFile: true,
+                });
+              }}
+            />
+          ) : remotePreviewChecking ? (
+            <FileSurfaceLoading />
+          ) : relativePath && attachment ? (
             <AttachmentFilePreview
               key={`${environmentId}:${attachment.id}`}
               name={attachment.name}
@@ -2283,6 +2560,8 @@ function FilePreviewPanelContent({
               htmlRender={attachment.htmlRender === true}
               onAttachFile={onAttachFile}
               threadRef={threadRef}
+              allowLargeFile={remotePreviewAllowLargeFile}
+              skipRemotePreviewGuard
             />
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview
@@ -2317,6 +2596,7 @@ function FilePreviewPanelContent({
               alt={relativePath}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
+              allowLargeFile={remotePreviewAllowLargeFile}
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
@@ -2330,6 +2610,7 @@ function FilePreviewPanelContent({
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
               hideSave={savesSelection}
+              allowLargeFile={remotePreviewAllowLargeFile}
             />
           ) : relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview
@@ -2350,6 +2631,7 @@ function FilePreviewPanelContent({
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
+              allowLargeFile={remotePreviewAllowLargeFile}
               onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
           ) : relativePath &&
@@ -2370,6 +2652,7 @@ function FilePreviewPanelContent({
               refreshRevision={fileRefreshRevision}
               actionsTarget={showsHeader ? documentActionsSlot : undefined}
               hideSave={savesSelection}
+              allowLargeFile={remotePreviewAllowLargeFile}
             />
           ) : relativePath && file.error && file.data === null ? (
             <div
@@ -2543,6 +2826,7 @@ function LargeFileActions(props: {
   absolutePath: string;
   draftCwd: string | null;
   name: string;
+  sizeBytes?: number | undefined;
   copyContents: RefObject<(() => Promise<string>) | null>;
   hideSave: boolean;
 }) {
@@ -2587,6 +2871,7 @@ function LargeFileActions(props: {
           environmentId={props.environmentId}
           resource={largeFileResource(props.threadRef, props.absolutePath, props.draftCwd)}
           name={props.name}
+          sizeBytes={props.sizeBytes}
         />
       )}
     </>
@@ -2613,6 +2898,7 @@ export function WorkspaceLargeTextPreview(props: {
   revealLine: number | null;
   revealRequestId: number;
   wordWrap: boolean;
+  allowLargeFile?: boolean;
   onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const m = useMessages();
@@ -2686,6 +2972,7 @@ export function WorkspaceLargeTextPreview(props: {
       markdownCwd={props.markdownCwd}
       threadRef={props.threadRef}
       isLocalFile={isLocalFile}
+      allowLargeFile={props.allowLargeFile}
       workspaceMutationId={assetRevision}
       copyContents={props.copyContents}
       onRetry={retry}

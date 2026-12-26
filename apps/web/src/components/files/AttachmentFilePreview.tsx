@@ -66,6 +66,14 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
+import { RemoteFilePreviewCancelled } from "./RemoteFilePreviewCancelled";
+import {
+  guardRemoteFileTransfer,
+  isRemoteFileEnvironment,
+  runGuardedRemoteFileAction,
+  shouldConfirmRemoteFileTransfer,
+  useIsRemoteFileEnvironment,
+} from "./remoteFileTransferGuard";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -152,8 +160,13 @@ export function AttachmentFilePreview(props: {
    */
   actionsTarget?: HTMLElement | null | undefined;
   hideSave?: boolean | undefined;
+  /** Skips built-in large-file prompts when an outer remote transfer guard already approved loading. */
+  allowLargeFile?: boolean | undefined;
+  /** Set when a parent surface (such as FilePreviewPanel) already ran the remote preview guard. */
+  skipRemotePreviewGuard?: boolean | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
+  const isRemoteEnvironment = useIsRemoteFileEnvironment(props.asset?.environmentId ?? null);
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
@@ -235,6 +248,57 @@ export function AttachmentFilePreview(props: {
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
   const [revision, setRevision] = useState(0);
+  const remoteThresholdMb = useClientSettings((settings) => settings.remoteFileConfirmThresholdMb);
+  const needsRemotePreviewGuard =
+    !props.file &&
+    props.asset !== undefined &&
+    isRemoteEnvironment &&
+    props.skipRemotePreviewGuard !== true;
+  const knownRemoteSizeBytes = props.sizeBytes > 0 ? props.sizeBytes : undefined;
+  const remoteTargetKey = attachmentId
+    ? `attachment:${attachmentId}`
+    : assetResource
+      ? `${assetResource._tag}:${assetResource.path}`
+      : props.name;
+  const remoteGuardKey =
+    needsRemotePreviewGuard && props.asset
+      ? JSON.stringify([props.asset.environmentId, remoteTargetKey, revision])
+      : null;
+  const autoApprovedRemotePreview =
+    needsRemotePreviewGuard &&
+    knownRemoteSizeBytes !== undefined &&
+    !shouldConfirmRemoteFileTransfer(knownRemoteSizeBytes, remoteThresholdMb);
+  const [remoteGuardState, setRemoteGuardState] = useState<
+    | {
+        readonly key: string;
+        readonly status: "approved";
+        readonly allowLargeFile: boolean;
+      }
+    | {
+        readonly key: string;
+        readonly status: "cancelled";
+        readonly hostName: string;
+        readonly fileName: string;
+        readonly sizeBytes?: number | undefined;
+      }
+    | null
+  >(null);
+  const activeRemoteGuard =
+    remoteGuardKey !== null && remoteGuardState?.key === remoteGuardKey ? remoteGuardState : null;
+  const remotePreviewApproved =
+    !needsRemotePreviewGuard ||
+    autoApprovedRemotePreview ||
+    activeRemoteGuard?.status === "approved";
+  const remotePreviewCancelled =
+    needsRemotePreviewGuard &&
+    !autoApprovedRemotePreview &&
+    activeRemoteGuard?.status === "cancelled";
+  const remotePreviewChecking =
+    needsRemotePreviewGuard && !autoApprovedRemotePreview && activeRemoteGuard === null;
+  const effectiveAllowLargeFile =
+    props.allowLargeFile === true ||
+    autoApprovedRemotePreview ||
+    (activeRemoteGuard?.status === "approved" && activeRemoteGuard.allowLargeFile);
   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
@@ -242,6 +306,8 @@ export function AttachmentFilePreview(props: {
   const authorizedAt = useRef(0);
   /** The request that `remoteUrl` answers. */
   const openRequest = useRef<string | null>(null);
+  /** Reuses a URL already minted during metadata probing without triggering a second mint. */
+  const preauthorizedUrl = useRef<{ request: string; url: string } | null>(null);
   /** The URL whose bytes a viewer that downloads for itself has read. */
   const loadedViewerUrl = useRef<string | null>(null);
   /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
@@ -281,7 +347,7 @@ export function AttachmentFilePreview(props: {
     kind === "text" || kind === "markdown" || kind === "mermaid" || (kind === "html" && !rendered);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the file's text from its URL or Blob stream and aborts the request on cleanup
   useEffect(() => {
-    if (!needsText || streamsText || !url) return;
+    if (!remotePreviewApproved || !needsText || streamsText || !url) return;
     const controller = new AbortController();
     // oxlint-disable-next-line react/set-state-in-effect -- A new external resource must clear the previous response before loading.
     setContent(null);
@@ -327,7 +393,7 @@ export function AttachmentFilePreview(props: {
         );
     });
     return () => controller.abort();
-  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file]);
+  }, [remotePreviewApproved, url, needsText, streamsText, revision, props.sizeBytes, props.file]);
   const unsupported = needsText && typeof contentError === "object" ? contentError : null;
   const failure = error ?? (needsText && typeof contentError === "string" ? contentError : null);
   const isLoaded = useEffectEvent(
@@ -338,9 +404,63 @@ export function AttachmentFilePreview(props: {
         : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
   );
   const request = JSON.stringify([props.asset?.environmentId, resource, revision]);
+  const runRemotePreviewGuard = useEffectEvent(async () => {
+    if (!props.asset) return null;
+    return guardRemoteFileTransfer({
+      intent: "preview",
+      environmentId: props.asset.environmentId,
+      targetKey: remoteTargetKey,
+      fileName: props.name,
+      knownSizeBytes: knownRemoteSizeBytes,
+      resolveUrl: () => refresh(),
+      allowNotFoundFallback: false,
+      messages,
+      locale,
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks remote attachment metadata via HEAD and confirms before authorizing or loading bytes
+  useEffect(() => {
+    if (!remotePreviewChecking || remoteGuardKey === null) return;
+    let cancelled = false;
+    void runRemotePreviewGuard().then((decision) => {
+      if (cancelled || !decision) return;
+      if (!decision.allowed) {
+        setRemoteGuardState({
+          key: remoteGuardKey,
+          status: "cancelled",
+          hostName: decision.hostName,
+          fileName: decision.fileName,
+          sizeBytes: decision.sizeBytes,
+        });
+        return;
+      }
+      if (decision.resolvedUrl) {
+        authorizedAt.current = Date.now();
+        preauthorizedUrl.current = { request, url: decision.resolvedUrl };
+        openRequest.current = request;
+        setError(null);
+        setRemoteUrl(decision.resolvedUrl);
+      }
+      setRemoteGuardState({
+        key: remoteGuardKey,
+        status: "approved",
+        allowLargeFile: decision.allowLargeFile,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [remotePreviewChecking, remoteGuardKey, request]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
-    if (props.file) return;
+    if (props.file || !remotePreviewApproved) return;
+    if (preauthorizedUrl.current?.request === request) {
+      const reused = preauthorizedUrl.current.url;
+      preauthorizedUrl.current = null;
+      openRequest.current = request;
+      setRemoteUrl(reused);
+      return;
+    }
     // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
     // reconnecting loads again only what has not finished. That includes every HTML file, as only
     // an HTML render tells when it is complete.
@@ -375,7 +495,7 @@ export function AttachmentFilePreview(props: {
     return () => {
       cancelled = true;
     };
-  }, [props.file, refresh, request]);
+  }, [props.file, remotePreviewApproved, refresh, request]);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
@@ -397,6 +517,48 @@ export function AttachmentFilePreview(props: {
   };
 
   const save = () => {
+    const asset = props.asset;
+    if (!props.file && asset && isRemoteFileEnvironment(asset.environmentId)) {
+      void runGuardedRemoteFileAction({
+        intent: "download",
+        environmentId: asset.environmentId,
+        targetKey: remoteTargetKey,
+        fileName: props.name,
+        knownSizeBytes: knownRemoteSizeBytes,
+        messages,
+        locale,
+        resolveUrl: async () => {
+          const target = await prepareDownload();
+          if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
+          return target;
+        },
+        action: async (decision) => {
+          setSaving(true);
+          await (async () => {
+            const target = decision.resolvedUrl ?? (await prepareDownload());
+            if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
+            const response = await fetch(target);
+            if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
+            const file = await response.blob();
+            // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
+            const downloadUrl = URL.createObjectURL(file);
+            // Scheduled before the click so the URL is revoked even if the click throws.
+            setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
+            const anchor = document.createElement("a");
+            anchor.href = downloadUrl;
+            anchor.download = props.name;
+            anchor.click();
+          })().finally(() => setSaving(false));
+        },
+      }).catch((cause: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not save file`,
+          description: thrownErrorMessage(cause, messages) ?? gt`Please try again.`,
+        });
+      });
+      return;
+    }
     setSaving(true);
     void settlePromise(async () => {
       const file = await readFile();
@@ -430,7 +592,23 @@ export function AttachmentFilePreview(props: {
     loadedViewerUrl.current = url;
   };
 
-  const body = failure ? (
+  const body = remotePreviewCancelled ? (
+    <RemoteFilePreviewCancelled
+      hostName={activeRemoteGuard.hostName}
+      fileName={activeRemoteGuard.fileName}
+      sizeBytes={activeRemoteGuard.sizeBytes}
+      onContinue={() => {
+        if (remoteGuardKey === null) return;
+        setRemoteGuardState({
+          key: remoteGuardKey,
+          status: "approved",
+          allowLargeFile: true,
+        });
+      }}
+    />
+  ) : remotePreviewChecking ? (
+    <FileSurfaceLoading />
+  ) : failure ? (
     <FileSurfaceFailure
       message={failure}
       onRetry={() => {
@@ -446,6 +624,7 @@ export function AttachmentFilePreview(props: {
         src={url}
         sizeBytes={props.sizeBytes}
         isLocalFile={isLocalFile}
+        allowLargeFile={effectiveAllowLargeFile}
         onRetry={() => setRevision((value) => value + 1)}
         onLoad={handleViewerLoad}
         onDownloadError={() => {
@@ -498,6 +677,7 @@ export function AttachmentFilePreview(props: {
       name={props.name}
       kind={kind}
       isLocalFile={isLocalFile}
+      allowLargeFile={effectiveAllowLargeFile}
       onRetry={() => setRevision((value) => value + 1)}
       onLoad={handleViewerLoad}
     />
@@ -513,6 +693,7 @@ export function AttachmentFilePreview(props: {
         kind={officeKind}
         sizeBytes={props.sizeBytes}
         isLocalFile={isLocalFile}
+        allowLargeFile={effectiveAllowLargeFile}
         onLoad={handleViewerLoad}
       />
     </Suspense>
@@ -522,6 +703,7 @@ export function AttachmentFilePreview(props: {
       title={props.name}
       pdf={kind === "pdf"}
       isLocalFile={isLocalFile}
+      allowLargeFile={effectiveAllowLargeFile}
       htmlRender={props.htmlRender === true}
       threadRef={props.threadRef}
       // The page that loads after a reconnect replaces the open one once it is ready.
@@ -561,6 +743,7 @@ export function AttachmentFilePreview(props: {
       name={props.name}
       mimeType={props.mimeType}
       isLocalFile={isLocalFile}
+      allowLargeFile={effectiveAllowLargeFile}
       onError={setError}
     />
   ) : (

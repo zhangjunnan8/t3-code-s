@@ -10,10 +10,11 @@ export function BinaryFilePreview(props: {
   readonly kind: "archive" | "sqlite";
   readonly onRetry?: () => void;
   readonly onLoad?: () => void;
-  readonly isLocalFile?: boolean;
+  readonly isLocalFile?: boolean | undefined;
+  readonly allowLargeFile?: boolean | undefined;
 }) {
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway;
+  const allowLargeFile = props.isLocalFile === true || props.allowLargeFile === true || loadAnyway;
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
       <BinaryViewer
