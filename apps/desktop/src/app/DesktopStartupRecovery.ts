@@ -22,7 +22,7 @@ import * as DesktopState from "./DesktopState.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import recoveryTemplate from "./startupRecovery.html?raw";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
+import { T3_CODE_S_RELEASES_URL as RELEASES_URL } from "@t3tools/shared/t3CodeSUpdates";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -32,8 +32,18 @@ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger(
 
 export type StartupRecoveryOffer =
   | { readonly _tag: "Checking" }
-  | { readonly _tag: "Update"; readonly version: string }
-  | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
+  | {
+      readonly _tag: "Update";
+      readonly version: string;
+      readonly manualDmg?: boolean;
+      readonly downloaded?: boolean;
+    }
+  | {
+      readonly _tag: "Downloading";
+      readonly version: string;
+      readonly percent: number | null;
+      readonly manualDmg?: boolean;
+    }
   | { readonly _tag: "Releases" }
   | { readonly _tag: "ManagedPolicy" };
 
@@ -61,12 +71,19 @@ export function resolveStartupRecoveryOffer(
       _tag: "Downloading",
       version: update.availableVersion,
       percent: update.downloadPercent,
+      ...(update.installationMode === "manual-dmg" ? { manualDmg: true } : {}),
     };
   }
   const updateVersion =
     update.downloadedVersion ?? (update.status === "available" ? update.availableVersion : null);
   if (updateVersion !== null && isRecoveryUpdate(update, updateVersion)) {
-    return { _tag: "Update", version: updateVersion };
+    return {
+      _tag: "Update",
+      version: updateVersion,
+      ...(update.installationMode === "manual-dmg"
+        ? { manualDmg: true, downloaded: update.downloadedVersion !== null }
+        : {}),
+    };
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (kind === "managed-policy") return { _tag: "ManagedPolicy" };
@@ -84,11 +101,27 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
     case "Checking":
       return { text: m(msg("Checking for a newer version…")), action: "" };
     case "Update":
+      if (offer.manualDmg)
+        return {
+          text: m(msg("The DMG will be saved to Downloads for manual installation.")),
+          action: actionLink(
+            "update",
+            offer.downloaded ? m(msg("Show in Downloads")) : m(msg("Download DMG")),
+            true,
+          ),
+        };
       return {
         text: m(msg`Version ${{ version: offer.version }} is available. It can contain a fix.`),
         action: actionLink("update", m(msg`Update to ${{ version: offer.version }}`), true),
       };
     case "Downloading":
+      if (offer.manualDmg)
+        return {
+          text: m(
+            msg("The DMG is downloading. Install it manually from Downloads when it is ready."),
+          ),
+          action: "",
+        };
       return {
         text:
           offer.percent === null
@@ -107,7 +140,7 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return {
         text: m(
           msg(
-            "Your organization's managed policy stopped T3 Code from starting. Send the details below to your IT administrator.",
+            "Your organization's managed policy stopped T3 Code S from starting. Send the details below to your IT administrator.",
           ),
         ),
         action: "",
@@ -127,9 +160,9 @@ function buildStartupRecoveryHtml(input: {
     input.failure.kind === "incompatible-database"
       ? m(msg`Version ${{ version: input.appVersion }}. Logs: ${{ logDir: input.logDir }}`)
       : m(
-          msg`Version ${{ version: input.appVersion }}. T3 Code tries again in the background. Logs: ${{ logDir: input.logDir }}`,
+          msg`Version ${{ version: input.appVersion }}. T3 Code S tries again in the background. Logs: ${{ logDir: input.logDir }}`,
         );
-  const title = escapeHtml(m(msg("T3 Code could not start")));
+  const title = escapeHtml(m(msg("T3 Code S could not start")));
   return renderHtml(recoveryTemplate, {
     title,
     reason: escapeHtml(input.failure.reason),
@@ -219,7 +252,7 @@ export const listen: Effect.Effect<
         const failure = yield* Ref.get(failureRef);
         if (Option.isNone(failure)) return;
         yield* electronShell.copyText(
-          `T3 Code ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
+          `T3 Code S ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
         );
         return;
       }
@@ -259,7 +292,7 @@ export const listen: Effect.Effect<
           minWidth: 420,
           minHeight: 320,
           show: false,
-          title: m(msg("T3 Code could not start")),
+          title: m(msg("T3 Code S could not start")),
           autoHideMenuBar: true,
           backgroundColor: shouldUseDarkColors ? "#000000" : "#ffffff",
           webPreferences: {

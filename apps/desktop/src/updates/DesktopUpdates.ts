@@ -53,6 +53,12 @@ import {
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  isT3CodeSVersion,
+  T3_CODE_S_WINDOWS_UPDATE_URL,
+  T3_CODE_S_MACOS_UPDATE_URL,
+  T3_CODE_S_LINUX_UPDATE_URL,
+} from "@t3tools/shared/t3CodeSUpdates";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -340,6 +346,9 @@ function createBaseUpdateState(
   const canCheck = Option.isNone(disabledReason);
   return {
     ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo, channel),
+    ...(environment.platform === "darwin" && isT3CodeSVersion(environment.appVersion)
+      ? { installationMode: "manual-dmg" as const }
+      : {}),
     enabled: canCheck && !manualInstall,
     status: canCheck ? "idle" : "disabled",
     message: Option.getOrNull(disabledReason),
@@ -375,6 +384,9 @@ function shouldBroadcastDownloadProgress(
   return nextStep !== previousStep || nextPercent === 100;
 }
 
+const T3_CODE_S_LINUX_DEB_ONLY_MESSAGE =
+  "T3 Code S updates in the app only when installed from the .deb package. Download new AppImage releases manually.";
+
 function getAutoUpdateDisabledReason(args: {
   policy: DesktopUpdatePolicy.UpdatePolicy;
   isDevelopment: boolean;
@@ -385,9 +397,14 @@ function getAutoUpdateDisabledReason(args: {
   manualInstall: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
+  sLinux: boolean;
 }): string | null {
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
+  }
+  // S publishes only a .deb feed: an AppImage would otherwise replace itself from the deb entry.
+  if (args.sLinux && (args.appImage !== undefined || !args.isDebPackage)) {
+    return T3_CODE_S_LINUX_DEB_ONLY_MESSAGE;
   }
   if (!args.hasUpdateFeedConfig) {
     return "Automatic updates are not available because no update feed is configured.";
@@ -435,6 +452,12 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const sMac = environment.platform === "darwin" && isT3CodeSVersion(environment.appVersion);
+  const sLinux = environment.platform === "linux" && isT3CodeSVersion(environment.appVersion);
+  const sDesktop =
+    sMac ||
+    sLinux ||
+    (environment.platform === "win32" && isT3CodeSVersion(environment.appVersion));
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
@@ -453,13 +476,14 @@ export const make = Effect.gen(function* () {
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
   const releaseFloorRef = yield* Ref.make(Option.none<string>());
-  const updateStateRef = yield* Ref.make<DesktopUpdateState>(
-    createInitialDesktopUpdateState(
+  const updateStateRef = yield* Ref.make<DesktopUpdateState>({
+    ...createInitialDesktopUpdateState(
       environment.appVersion,
       environment.runtimeInfo,
       environment.defaultDesktopSettings.updateChannel,
     ),
-  );
+    ...(sMac ? { installationMode: "manual-dmg" as const } : {}),
+  });
 
   const stateChanges = yield* PubSub.sliding<DesktopUpdateState>(16);
   // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
@@ -542,7 +566,8 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+          sMac || Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+        sLinux,
       }),
     );
   });
@@ -550,15 +575,23 @@ export const make = Effect.gen(function* () {
   // Without nightly, an install on that channel stays put until its user picks stable: moving it
   // silently would be a downgrade nobody asked for, and checking nightly would break the policy.
   const channelBlockedReason = (channel: DesktopUpdateChannel): Option.Option<string> =>
-    channel === "nightly" && !policy.allowNightly
-      ? Option.some(
-          `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
-        )
-      : Option.none();
+    sDesktop && channel !== "latest"
+      ? Option.some("T3 Code S publishes updates on the stable channel only.")
+      : channel === "nightly" && !policy.allowNightly
+        ? Option.some(
+            `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
+          )
+        : Option.none();
 
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
+        if (
+          sDesktop &&
+          (!isT3CodeSVersion(version) ||
+            compareSemverVersions(version, environment.appVersion) <= 0)
+        )
+          return false;
         if (desktopUpdateChannelOf(version) !== state.channel) return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.
@@ -636,7 +669,7 @@ export const make = Effect.gen(function* () {
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
-    const allowsPrerelease = channel === "nightly";
+    const allowsPrerelease = channel === "nightly" || sDesktop;
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
     // An older build can lack migrations this one ran. Only checks for a track switch may offer
@@ -865,7 +898,7 @@ export const make = Effect.gen(function* () {
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
+        sDesktop || isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
@@ -1113,6 +1146,25 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
+        if (sMac) {
+          return yield* electronUpdater.revealDownloadedUpdate.pipe(
+            Effect.as({ accepted: true, completed: true, failed: false }),
+            Effect.catchCause((cause) =>
+              Effect.gen(function* () {
+                yield* Ref.set(downloadedFileRef, Option.none());
+                yield* updateState((state) => ({
+                  ...reduceDesktopUpdateStateOnDownloadLost(state),
+                  errorContext: "download",
+                  canRetry: true,
+                  message: `Could not open the downloaded DMG: ${describeUpdateErrorCause(cause)}`,
+                }));
+                return { accepted: true, completed: false, failed: true };
+              }),
+            ),
+            Effect.ensuring(finishUpdateAction("install")),
+          );
+        }
+
         yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
@@ -1233,7 +1285,7 @@ export const make = Effect.gen(function* () {
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
-    if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
+    if (!sMac && retainsExpectedDownload && (yield* downloadedFileMissing)) {
       const admission = yield* Effect.scoped(
         admitAfterCheck(
           Effect.gen(function* () {
@@ -1629,9 +1681,27 @@ export const make = Effect.gen(function* () {
           provider: "generic",
           url: policy.feedUrl,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
+      } else if (sDesktop) {
+        yield* electronUpdater.setFeedURL({
+          provider: "generic",
+          url: sMac
+            ? T3_CODE_S_MACOS_UPDATE_URL
+            : sLinux
+              ? T3_CODE_S_LINUX_UPDATE_URL
+              : T3_CODE_S_WINDOWS_UPDATE_URL,
+          useMultipleRangeRequest: false,
+        });
       }
 
-      const settings = yield* desktopSettings.get;
+      let settings = yield* desktopSettings.get;
+      if (sDesktop && settings.updateChannel !== "latest") {
+        yield* desktopSettings.setUpdateChannel("latest").pipe(
+          Effect.catchTags({
+            DesktopSettingsWriteError: (error) => logUpdaterWarning(error.message),
+          }),
+        );
+        settings = { ...settings, updateChannel: "latest" };
+      }
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(
@@ -1663,7 +1733,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
       yield* applyAutoUpdaterChannel(settings.updateChannel);
       yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
+        sDesktop || isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
@@ -1708,7 +1778,7 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
-          policyMessage: policy.message ?? "Your administrator manages T3 Code updates.",
+          policyMessage: policy.message ?? "Your administrator manages T3 Code S updates.",
         });
       }
       // A background check holds the updater only briefly, so wait it out instead of refusing.

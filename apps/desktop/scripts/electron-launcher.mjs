@@ -17,7 +17,7 @@ const APP_DISPLAY_NAME = isDevelopment ? "T3 Code S (Dev)" : "T3 Code S (Beta)";
 const APP_BUNDLE_ID = isDevelopment
   ? `top.xinytech.t3codes.dev.${devBundleIdSuffix || "local"}`
   : "top.xinytech.t3codes";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
+const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3codes-dev"] : ["t3codes"];
 const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,

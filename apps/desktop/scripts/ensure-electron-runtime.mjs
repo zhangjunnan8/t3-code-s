@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -153,10 +154,17 @@ function downloadElectronRuntime(electronDir, version) {
       "-o",
       zipPath,
     ]);
+    const checksums = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(electronDir, "checksums.json"), "utf8"),
+    );
+    const actual = NodeCrypto.hash("sha256", NodeFS.readFileSync(zipPath));
+    if (checksums[NodePath.basename(zipPath)] !== actual) {
+      throw new Error("Electron download failed SHA-256 verification");
+    }
     if (hostPlatform === "darwin") {
       runChecked("ditto", ["-x", "-k", zipPath, NodePath.join(electronDir, "dist")]);
     } else {
-      runChecked("python3", [
+      runChecked(hostPlatform === "win32" ? "python" : "python3", [
         "-c",
         "import os, sys, zipfile; os.makedirs(sys.argv[2], exist_ok=True); zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])",
         zipPath,

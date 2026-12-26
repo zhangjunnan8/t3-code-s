@@ -280,6 +280,8 @@ export interface DesktopRuntimeInfo {
 }
 
 export interface DesktopUpdateState {
+  /** macOS S downloads a verified DMG; installation is performed manually in Finder. */
+  installationMode?: "manual-dmg";
   /** In-app installation is enabled. Only status "disabled" rules out release checks too. */
   enabled: boolean;
   status: DesktopUpdateStatus;
@@ -328,6 +330,7 @@ export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
 });
 
 export const DesktopUpdateStateSchema = Schema.Struct({
+  installationMode: Schema.optionalKey(Schema.Literal("manual-dmg")),
   enabled: Schema.Boolean,
   status: DesktopUpdateStatusSchema,
   channel: DesktopUpdateChannelSchema,

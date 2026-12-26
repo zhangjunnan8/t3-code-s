@@ -33,6 +33,10 @@ export interface UpdatesHarnessOptions {
   readonly setUpdateChannelError?: DesktopAppSettings.DesktopSettingsWriteError;
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
+  readonly revealDownloadedUpdate?: Effect.Effect<
+    void,
+    ElectronUpdater.ElectronUpdaterDownloadUpdateError
+  >;
   readonly prepareInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly stopBackend?: Effect.Effect<void>;
@@ -42,6 +46,7 @@ export interface UpdatesHarnessOptions {
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string | undefined;
+  readonly appUpdateYml?: string | undefined;
   readonly extractedAppImage?: boolean;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
@@ -59,6 +64,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   let quitAndInstallCount = 0;
   let downloadCount = 0;
   let allowDowngrade = false;
+  let allowPrerelease = false;
   const checkAllowedDowngrade: boolean[] = [];
   let fullChangelog = false;
   const feedUrls: ElectronUpdater.ElectronUpdaterFeedUrl[] = [];
@@ -91,7 +97,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     setAutoDownload: () => Effect.void,
     setAutoInstallOnAppQuit: () => Effect.void,
     setChannel: () => Effect.void,
-    setAllowPrerelease: () => Effect.void,
+    setAllowPrerelease: (value) =>
+      Effect.sync(() => {
+        allowPrerelease = value;
+      }),
     allowDowngrade: Effect.sync(() => allowDowngrade),
     setAllowDowngrade: (value) =>
       Effect.sync(() => {
@@ -110,6 +119,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     downloadUpdate: Effect.sync(() => {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
+    revealDownloadedUpdate: Effect.sync(() => {
+      installSteps.push("revealDownloadedUpdate");
+    }).pipe(Effect.andThen(options.revealDownloadedUpdate ?? Effect.void)),
     prepareInstall: options.prepareInstall ?? Effect.void,
     quitAndInstall: () =>
       Effect.sync(() => {
@@ -270,10 +282,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const deletedFiles = new Set<string>();
   let previousInstallRecord = options.installRecord;
   const isInstallRecord = (path: string) =>
-    path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
+    path.replaceAll("\\", "/").endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
   const layerFileSystem = FileSystem.layerNoop({
     stat: (path) =>
-      path === "/missing/AppRun"
+      path.replaceAll("\\", "/") === "/missing/AppRun"
         ? Effect.succeed({
             type: "File",
             uid: Option.some(options.extractedAppImage ? 1000 : 0),
@@ -286,46 +298,56 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
               pathOrDescriptor: path,
             }),
           ),
-    readFileString: (path) => {
-      const marker = updateMarkerContents.get(path);
-      if (marker !== undefined) return Effect.succeed(marker);
-      const installRecord = isInstallRecord(path)
-        ? (installRecords.get(path) ?? previousInstallRecord)
+    readFileString: Effect.fn("readFileString")(function* (path) {
+      const normalized = path.replaceAll("\\", "/");
+      const marker = updateMarkerContents.get(normalized);
+      if (marker !== undefined) return marker;
+      const installRecord = isInstallRecord(normalized)
+        ? (installRecords.get(normalized) ?? previousInstallRecord)
         : undefined;
-      if (installRecord !== undefined) return Effect.succeed(installRecord);
-      return path === "/missing/resources/package-type" && options.packageType !== undefined
-        ? Effect.succeed(options.packageType)
-        : Effect.fail(
-            PlatformError.systemError({
-              module: "FileSystem",
-              method: "readFileString",
-              _tag: "NotFound",
-              pathOrDescriptor: path,
-            }),
-          );
-    },
+      if (installRecord !== undefined) return installRecord;
+      if (
+        normalized === "/missing/resources/app-update.yml" &&
+        options.appUpdateYml !== undefined
+      ) {
+        return options.appUpdateYml;
+      }
+      if (normalized === "/missing/resources/package-type" && options.packageType !== undefined) {
+        return options.packageType;
+      }
+      return yield* PlatformError.systemError({
+        module: "FileSystem",
+        method: "readFileString",
+        _tag: "NotFound",
+        pathOrDescriptor: path,
+      });
+    }),
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
       Effect.sync(() => {
-        if (isInstallRecord(path)) installRecords.set(path, data);
+        const normalized = path.replaceAll("\\", "/");
+        if (isInstallRecord(normalized)) installRecords.set(normalized, data);
         else {
-          if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
-          updateMarkerContents.set(path, data);
+          if (normalized.endsWith("/desktop-update-restart")) updateRestartMarkers.add(normalized);
+          updateMarkerContents.set(normalized, data);
         }
       }),
     rename: (from, to) =>
       Effect.sync(() => {
-        const contents = updateMarkerContents.get(from);
-        if (contents !== undefined) updateMarkerContents.set(to, contents);
-        updateMarkerContents.delete(from);
+        const fromNormalized = from.replaceAll("\\", "/");
+        const toNormalized = to.replaceAll("\\", "/");
+        const contents = updateMarkerContents.get(fromNormalized);
+        if (contents !== undefined) updateMarkerContents.set(toNormalized, contents);
+        updateMarkerContents.delete(fromNormalized);
       }),
     remove: (path) =>
       Effect.sync(() => {
-        updateRestartMarkers.delete(path);
-        updateMarkerContents.delete(path);
-        installRecords.delete(path);
-        if (isInstallRecord(path)) previousInstallRecord = undefined;
+        const normalized = path.replaceAll("\\", "/");
+        updateRestartMarkers.delete(normalized);
+        updateMarkerContents.delete(normalized);
+        installRecords.delete(normalized);
+        if (isInstallRecord(normalized)) previousInstallRecord = undefined;
       }),
   });
 
@@ -384,6 +406,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     /** Whether each feed check could offer an older release, and the flag now. */
     checkAllowedDowngrade,
     allowDowngrade: () => allowDowngrade,
+    allowPrerelease: () => allowPrerelease,
     listenerCount: () =>
       Array.from(listeners.values()).reduce(
         (total, eventListeners) => total + eventListeners.size,

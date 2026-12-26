@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verifies the real Node file/checksum boundary in isolated temporary directories.
+// oxlint-disable effecttsgo/node-builtin-import -- Verifies the real Node file/checksum boundary in isolated temporary directories.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

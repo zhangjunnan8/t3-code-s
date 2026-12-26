@@ -5,11 +5,8 @@
  * @module DesktopManagedPolicy
  */
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
-import {
-  layerWindowsRegistry,
-  ManagedPolicyFileError,
-  readManagedPolicy,
-} from "@t3tools/shared/managedPolicyFile";
+import { layerWindowsRegistry, ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+import { readT3CodeSManagedPolicy as readManagedPolicy } from "@t3tools/shared/t3CodeSManagedPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

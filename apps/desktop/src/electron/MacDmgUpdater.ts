@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Electron event adapter owns a streamed file and its checksum; Effect wraps this boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Electron event adapter owns a streamed file and its checksum; Effect wraps this boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";

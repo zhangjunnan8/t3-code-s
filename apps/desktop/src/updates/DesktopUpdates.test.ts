@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
+import { T3_CODE_S_WINDOWS_UPDATE_URL } from "@t3tools/shared/t3CodeSUpdates";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -36,6 +37,103 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
+  it.effect(
+    "reveals a Mac DMG without quitting, stopping backends or recording an installation",
+    () => {
+      const harness = makeHarness({
+        platform: "darwin",
+        appVersion: "0.1.14-nightly.20261130.5465-s.3",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        savedChannel: "nightly",
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+          assert.isTrue((yield* updates.getState).enabled);
+          assert.equal((yield* updates.getState).installationMode, "manual-dmg");
+          assert.equal((yield* updates.getState).channel, "latest");
+          const version = "0.1.14-nightly.20261130.5465-s.4";
+          yield* nextPublishedState(() => harness.emit("update-available", { version }));
+          yield* nextPublishedState(() => harness.emit("update-downloaded", { version }));
+          const result = yield* updates.install;
+          assert.isTrue(result.completed);
+          assert.equal(result.state.installationMode, "manual-dmg");
+          assert.deepEqual(harness.installSteps, ["revealDownloadedUpdate"]);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.isFalse(yield* Ref.get(desktopState.quitting));
+          assert.isFalse(yield* updates.isActionActive);
+          assert.equal(harness.installRecords.size, 0);
+          assert.equal(harness.updateRestartMarkers.size, 0);
+        }),
+      ).pipe(Effect.provide(harness.layer));
+    },
+  );
+  it.effect(
+    "uses the S feed, repairs an old track selection and refuses official builds and downgrades",
+    () => {
+      const version = "0.1.14-nightly.20261130.5465-s.3";
+      const harness = makeHarness({
+        platform: "win32",
+        appVersion: version,
+        savedChannel: "nightly",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        appUpdateYml: `provider: generic\nurl: ${T3_CODE_S_WINDOWS_UPDATE_URL}\n`,
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.isTrue((yield* updates.getState).enabled);
+          assert.equal((yield* updates.getState).channel, "latest");
+          assert.deepEqual(harness.feedUrls(), [
+            {
+              provider: "generic",
+              url: T3_CODE_S_WINDOWS_UPDATE_URL,
+              useMultipleRangeRequest: false,
+            },
+          ]);
+          assert.isTrue(harness.allowPrerelease());
+          assert.isFalse(harness.allowDowngrade());
+          assert.isTrue(
+            Option.isSome(yield* updates.setChannel("nightly").pipe(Effect.flip, Effect.option)),
+          );
+          for (const rejected of [
+            version,
+            "0.1.15",
+            "0.1.15-nightly.20261205.9000",
+            "0.1.14-nightly.20261130.5465-s.2",
+          ]) {
+            yield* nextPublishedState(() =>
+              harness.emit("update-available", { version: rejected }),
+            );
+            assert.isNull((yield* updates.getState).availableVersion);
+          }
+          const next = "0.1.15-s.1";
+          yield* nextPublishedState(() => harness.emit("update-available", { version: next }));
+          assert.equal((yield* updates.getState).availableVersion, next);
+          yield* nextPublishedState(() => harness.emit("update-downloaded", { version: next }));
+          assert.equal((yield* updates.getState).downloadedVersion, next);
+        }),
+      ).pipe(Effect.provide(harness.layer));
+    },
+  );
+  it.effect("keeps an unpackaged S distribution without its feed disabled", () => {
+    const harness = makeHarness({
+      platform: "win32",
+      appVersion: "0.1.14-nightly.20261130.5465-s.3",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.isFalse((yield* updates.getState).enabled);
+        assert.equal(harness.checkCount(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>
@@ -704,7 +802,9 @@ describe("DesktopUpdates", () => {
 
         assert.isTrue((yield* updates.install).accepted);
         assert.deepEqual(markersAtStop, [
-          environment.path.join(environment.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE),
+          environment.path
+            .join(environment.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE)
+            .replaceAll("\\", "/"),
         ]);
         // SSH launchers wait on this until the replacement backend publishes its runtime.
         assert.deepEqual(JSON.parse(inProgressAtStop ?? "null"), {
@@ -1070,7 +1170,7 @@ describe("describeUpdateErrorCause", () => {
 });
 
 describe("DesktopUpdates under a managed policy", () => {
-  const message = "Example Corp manages T3 Code updates.";
+  const message = "Example Corp manages T3 Code S updates.";
   const managed = (
     policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
   ): DesktopUpdatePolicy.UpdatePolicy => ({
