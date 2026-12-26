@@ -1,5 +1,7 @@
 import { prepareAntigravityDeletion } from "../acp/AntigravityNativeDeletion.ts";
+import { resolveAntigravityStorageLayout } from "../acp/AntigravityProfilePaths.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { AcpRegistryOperationError } from "@t3tools/contracts/acpRegistry";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -80,6 +82,7 @@ import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import {
+  listAntigravityNativeSessions,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "../acp/AntigravitySessionFiles.ts";
@@ -452,6 +455,12 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    const layout = resolveAntigravityStorageLayout({
+      t3ProfileDirectory: profileDirectory,
+      userHome,
+      storageMode: settings.storageMode,
+      customDataDir: settings.customDataDir,
+    });
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -597,6 +606,11 @@ export const AntigravityDriver: ProviderDriver<
           return withVersionAdvisory({
             snapshot: {
               ...snapshot,
+              nativeSessions: {
+                canList: true,
+                canLoad: true,
+                canResume: true,
+              },
               setup: {
                 ...snapshot.setup,
                 canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
@@ -656,6 +670,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
+        layout,
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -683,7 +698,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(layout.geminiHome).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -846,6 +861,7 @@ export const AntigravityDriver: ProviderDriver<
       yield* Effect.addFinalizer(() =>
         removeAntigravitySessionFiles({
           profileDirectory,
+          appDataDirectory: layout.appDataDirectory,
           sessionId,
           cwd,
         }).pipe(
@@ -1116,6 +1132,9 @@ export const AntigravityDriver: ProviderDriver<
 
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
+      appDataDirectory: layout.appDataDirectory,
+      managesProfileConfig: layout.managesProfileConfig,
+      userHome,
       authMethod: auth.authMethod,
       environment: processEnvironment,
       executable: installation.acquire(settings.binaryPath, processEnvironment),
@@ -1175,7 +1194,7 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+      supportsTextGeneration: isAntigravityTextGenerationAvailable(layout.geminiHome).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),
@@ -1240,6 +1259,11 @@ export const AntigravityDriver: ProviderDriver<
           models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
           supportsNativeGoals,
           profileDirectory,
+          layout,
+          executablePath: installation.resolve(settings.binaryPath, processEnvironment).pipe(
+            Effect.map((resolved) => resolved.executablePath),
+            Effect.orElseSucceed(() => undefined),
+          ),
           onSessionStarted: (started, cwd, session) =>
             provider
               .onSessionStarted(started, cwd, session)
@@ -1279,6 +1303,8 @@ export const AntigravityDriver: ProviderDriver<
                     executable: executable.executablePath,
                     platform,
                     profile: profileDirectory,
+                    appDataDirectory: layout.appDataDirectory,
+                    allowSymlinkStoreRoot: !layout.managesProfileConfig,
                     environment: spawn.env ?? processEnvironment,
                     id: nativeId,
                     cwd,
@@ -1286,7 +1312,7 @@ export const AntigravityDriver: ProviderDriver<
                 catch: onFailure,
               });
               if (backupDir && onBackup) {
-                const store = path.resolve(profileDirectory, "antigravity-acp");
+                const store = path.resolve(layout.appDataDirectory);
                 let copied = false;
                 for (const rel of [
                   path.join("conversations", `${nativeId}.pb`),
@@ -1294,6 +1320,7 @@ export const AntigravityDriver: ProviderDriver<
                   path.join("conversations", `${nativeId}.db-wal`),
                   path.join("conversations", `${nativeId}.db-shm`),
                   path.join("implicit", `${nativeId}.pb`),
+                  path.join("annotations", `${nativeId}.pbtxt`),
                   path.join("brain", nativeId),
                 ]) {
                   const src = path.join(store, rel);
@@ -1322,6 +1349,8 @@ export const AntigravityDriver: ProviderDriver<
         Effect.flatMap(({ makeAntigravityTextGeneration }) =>
           makeAntigravityTextGeneration({
             profileDirectory,
+            geminiHome: layout.geminiHome,
+            appDataDirectory: layout.appDataDirectory,
             defaultModel,
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>
@@ -1406,7 +1435,8 @@ export const AntigravityDriver: ProviderDriver<
           : discoverAntigravitySkills({
               cwd,
               userHome,
-              profileDirectory,
+              profileDirectory: layout.geminiHome,
+              appDataDirectory: layout.appDataDirectory,
               // Only the version the last health check read from this executable counts: the
               // cached status may describe a binary that has since been replaced.
               expandsHome: antigravityExpandsSkillsConfigHome(
@@ -1429,6 +1459,112 @@ export const AntigravityDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       auth: authFlow.controller,
+      acpSessionManagement: {
+        listSessions: ({ cwd }) =>
+          Effect.tryPromise({
+            try: () =>
+              listAntigravityNativeSessions({
+                profileDirectory,
+                appDataDirectory: layout.appDataDirectory,
+                cwd,
+              }),
+            catch: (cause) =>
+              new AcpRegistryOperationError({
+                reason: "probe_failed",
+                message: "Could not list native Antigravity sessions.",
+                cause,
+              }),
+          }).pipe(
+            Effect.map((sessions) => ({
+              sessions,
+              nextCursor: null,
+              canLoad: true,
+              canResume: true,
+              canDelete: true,
+            })),
+          ),
+        deleteSession: ({ cwd, sessionId }) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const { spawn, executable } = yield* prepareSpawn(cwd, processEnvironment);
+              const remove = yield* Effect.tryPromise({
+                try: () =>
+                  prepareAntigravityDeletion({
+                    executable: executable.executablePath,
+                    platform: hostPlatform,
+                    profile: profileDirectory,
+                    appDataDirectory: layout.appDataDirectory,
+                    allowSymlinkStoreRoot: !layout.managesProfileConfig,
+                    environment: spawn.env ?? processEnvironment,
+                    id: sessionId,
+                    cwd,
+                  }),
+                catch: (cause) =>
+                  new AcpRegistryOperationError({
+                    reason: "session_delete_failed",
+                    message:
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not delete the Antigravity session.",
+                    cause,
+                  }),
+              });
+              yield* Effect.tryPromise({
+                try: remove,
+                catch: (cause) =>
+                  new AcpRegistryOperationError({
+                    reason: "session_delete_failed",
+                    message:
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not delete the Antigravity session.",
+                    cause,
+                  }),
+              });
+            }),
+          ).pipe(
+            Effect.mapError((cause) =>
+              cause._tag === "AcpRegistryOperationError"
+                ? cause
+                : new AcpRegistryOperationError({
+                    reason: "session_delete_failed",
+                    message:
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not delete the Antigravity session.",
+                    cause,
+                  }),
+            ),
+          ),
+        logout: () =>
+          Effect.fail(
+            new AcpRegistryOperationError({
+              reason: "logout_unsupported",
+              message: "Use Antigravity provider settings to sign out.",
+            }),
+          ),
+        listProviders: () =>
+          Effect.fail(
+            new AcpRegistryOperationError({
+              reason: "providers_unsupported",
+              message: "Antigravity does not use ACP Registry sub-providers.",
+            }),
+          ),
+        setProvider: () =>
+          Effect.fail(
+            new AcpRegistryOperationError({
+              reason: "providers_unsupported",
+              message: "Antigravity does not use ACP Registry sub-providers.",
+            }),
+          ),
+        disableProvider: () =>
+          Effect.fail(
+            new AcpRegistryOperationError({
+              reason: "providers_unsupported",
+              message: "Antigravity does not use ACP Registry sub-providers.",
+            }),
+          ),
+      },
       invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,
     } satisfies ProviderInstance;

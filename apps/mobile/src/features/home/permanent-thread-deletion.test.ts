@@ -32,6 +32,8 @@ function setup() {
 describe("permanent deletion confirmation", () => {
   it("waits for confirmation and checks permission again before deleting", async () => {
     const { deps, prompt } = setup();
+    expect(prompt.message).toContain("Regular delete only removes this thread from T3 Code S");
+    expect(prompt.message).toContain("shared official Antigravity CLI sessions");
     prompt.onCancel?.();
     expect(deps.run).not.toHaveBeenCalled();
     deps.canDelete.mockReturnValue(false);

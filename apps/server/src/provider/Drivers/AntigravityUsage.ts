@@ -24,6 +24,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
+import { resolveAntigravityStorageLayout } from "../acp/AntigravityProfilePaths.ts";
+import { resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
@@ -223,9 +225,24 @@ const make = Effect.gen(function* () {
     if (instances.length === 0) return [];
     yield* ensureLoaded;
     const roots: Array<string> = [];
-    for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
-    for (const { instanceId } of instances) {
-      roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+    const hostPlatform = yield* HostProcess.Platform;
+    const defaultUserHome = yield* HostProcess.HomeDirectory;
+    for (const instance of instances) {
+      roots.push(...(yield* dataRoots(instance.environment)));
+      const t3ProfileDir = yield* profileDirectory(instance.instanceId);
+      roots.push(path.join(t3ProfileDir, "antigravity-acp"));
+      const instanceUserHome = resolveAntigravityUserHome(
+        hostPlatform,
+        instance.environment,
+        defaultUserHome,
+      );
+      const layout = resolveAntigravityStorageLayout({
+        t3ProfileDirectory: t3ProfileDir,
+        userHome: instanceUserHome,
+        storageMode: instance.config?.storageMode,
+        customDataDir: instance.config?.customDataDir,
+      });
+      roots.push(layout.appDataDirectory);
     }
     const unreadProfiles = new Set<string>();
     for (const instanceId of unreadInstanceIds)

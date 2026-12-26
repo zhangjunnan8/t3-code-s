@@ -6,14 +6,20 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   T3CodeSPurgeError,
+  type T3CodeSInspectPurgeBinding,
+  type T3CodeSInspectThreadPurgeInput,
+  type T3CodeSInspectThreadPurgeResult,
   type T3CodeSPurgeThreadInput,
   type T3CodeSPurgeThreadResult,
   type T3CodeSPurgedNativeThread,
 } from "@t3tools/contracts/rpc";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { NativeThreadBackupRecord } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -28,6 +34,10 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { DELETED_THREAD_TITLE } from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { resolveAntigravityStorageLayout } from "../provider/acp/AntigravityProfilePaths.ts";
+import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
+import { resolveAntigravityUserHome } from "../provider/Drivers/AntigravitySkills.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   isOriginalFileStillIntact,
   nowIso,
@@ -43,6 +53,7 @@ import {
 } from "./PurgeJournal.ts";
 
 const isPurgeError = Schema.is(T3CodeSPurgeError);
+const decodeAgy = Schema.decodeUnknownSync(AntigravitySettings);
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 /** Codex keeps one writer per session; a session T3 just released can take a moment to close. */
 const DELETE_ATTEMPTS = 8;
@@ -88,6 +99,11 @@ const make = Effect.gen(function* () {
   const fsOption = yield* Effect.serviceOption(FileSystem.FileSystem);
   const pathOption = yield* Effect.serviceOption(Path.Path);
   const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const digestOption = yield* Effect.serviceOption(Digest.Digest);
+  const platformOption = yield* Effect.serviceOption(HostProcess.Platform);
+  const homeOption = yield* Effect.serviceOption(HostProcess.HomeDirectory);
+  const hostEnvOption = yield* Effect.serviceOption(HostProcess.Environment);
 
   const resolveJournalRoot = Effect.gen(function* () {
     const explicit = yield* PurgeJournalRoot;
@@ -926,8 +942,108 @@ const make = Effect.gen(function* () {
     return { ...locked.result, status: "cleanup_pending" as const };
   });
 
+  const inspectThreadPurge = Effect.fn("T3CodeSThreadPurge.inspectThreadPurge")(function* (
+    input: T3CodeSInspectThreadPurgeInput,
+  ) {
+    const threadId = input.threadId;
+    const fail = (reason: T3CodeSPurgeError["reason"], detail: string) =>
+      new T3CodeSPurgeError({ threadId, reason, detail });
+    const records = yield* orchestrator
+      .getThreadRecords(threadId, ["providerThreads", "providerTurns"])
+      .pipe(Effect.mapError(() => fail("not_found", "This thread no longer exists.")));
+    if (records.thread.deletedAt !== null) {
+      return yield* fail("not_found", "This thread was already deleted.");
+    }
+    const currentSettings = Option.isSome(settingsOption)
+      ? yield* settingsOption.value.getSettings.pipe(Effect.option)
+      : Option.none();
+    const seen = new Set<string>();
+    const bindings: Array<T3CodeSInspectPurgeBinding> = [];
+    const candidateProviders = records.providerThreads.flatMap((provider) => [
+      provider,
+      ...records.providerTurns
+        .filter(
+          (turn) =>
+            turn.providerThreadId === provider.id &&
+            turn.nativeThreadRef?.nativeId &&
+            turn.nativeThreadRef.nativeId !== provider.nativeThreadRef?.nativeId,
+        )
+        .map((turn) => ({ ...provider, nativeThreadRef: turn.nativeThreadRef! })),
+    ]);
+
+    for (const providerThread of candidateProviders) {
+      const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+      if (!nativeThreadId) continue;
+      const key = bindingKey(providerThread.providerInstanceId, nativeThreadId);
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      if (providerThread.driver === "antigravity") {
+        const instanceEntry = Option.isSome(currentSettings)
+          ? currentSettings.value.providerInstances[providerThread.providerInstanceId]
+          : undefined;
+        const agyConfig = decodeAgy(instanceEntry?.config ?? {});
+        let storePath: string | undefined;
+        if (
+          Option.isSome(serverConfigOption) &&
+          Option.isSome(digestOption) &&
+          Option.isSome(pathOption) &&
+          Option.isSome(platformOption) &&
+          Option.isSome(homeOption)
+        ) {
+          const platform = platformOption.value;
+          const defaultHome = homeOption.value;
+          const envRecord: NodeJS.ProcessEnv = {
+            ...Option.getOrElse(hostEnvOption, () => ({})),
+            ...Object.fromEntries(
+              (instanceEntry?.environment ?? []).flatMap((item) =>
+                typeof item.value === "string" ? [[item.name, item.value]] : [],
+              ),
+            ),
+          };
+          const userHome = resolveAntigravityUserHome(platform, envRecord, defaultHome);
+          const dirs = yield* resolveAntigravityInstanceDirectories(
+            serverConfigOption.value.stateDir,
+            providerThread.providerInstanceId,
+          ).pipe(
+            Effect.provideService(Digest.Digest, digestOption.value),
+            Effect.provideService(Path.Path, pathOption.value),
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (dirs !== undefined) {
+            storePath = resolveAntigravityStorageLayout({
+              t3ProfileDirectory: dirs.profile,
+              userHome,
+              storageMode: agyConfig.storageMode,
+              customDataDir: agyConfig.customDataDir,
+            }).appDataDirectory;
+          }
+        }
+        bindings.push({
+          providerInstanceId: providerThread.providerInstanceId,
+          driver: providerThread.driver,
+          nativeThreadId,
+          storageMode: agyConfig.storageMode,
+          ...(storePath === undefined ? {} : { storePath }),
+        });
+      } else {
+        bindings.push({
+          providerInstanceId: providerThread.providerInstanceId,
+          driver: providerThread.driver,
+          nativeThreadId,
+        });
+      }
+    }
+
+    return {
+      threadId,
+      bindings,
+    } satisfies T3CodeSInspectThreadPurgeResult;
+  });
+
   return {
     purgeThread,
+    inspectThreadPurge,
     getPurgeJournal,
     restorePurgeBackup,
     recoverInterruptedPurges,

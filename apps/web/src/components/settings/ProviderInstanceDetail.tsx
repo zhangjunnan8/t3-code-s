@@ -23,6 +23,8 @@ import {
   signInKeyText,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
+import { readProviderConfigString } from "@t3tools/client-runtime/provider-settings-form";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -50,9 +52,12 @@ import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import { migrateAntigravityStore, rollbackAntigravityMigration } from "../../state/t3-code-s";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -155,6 +160,171 @@ function ManualCommand({
         label={gt`Copy command`}
       />
     </div>
+  );
+}
+
+/** Safe backup-backed migration and rollback between isolated T3 storage and official agy CLI storage. */
+function AntigravityStorageMigrationRow({
+  environmentId,
+  instanceId,
+  instance,
+  readOnly,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly instance: ProviderInstanceConfig;
+  readonly readOnly: boolean;
+}) {
+  const gt = useGT();
+  const migrate = useAtomCommand(migrateAntigravityStore, { reportFailure: false });
+  const rollback = useAtomCommand(rollbackAntigravityMigration, { reportFailure: false });
+  const [busy, setBusy] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const storageMode = readProviderConfigString(instance.config, "storageMode") || "isolated";
+
+  if (instance.driver !== "antigravity" || storageMode === "custom") return null;
+
+  const runMigrate = (dryRun: boolean) => {
+    if (busy || readOnly) return;
+    setBusy(true);
+    setStatusNote(null);
+    void migrate({
+      environmentId,
+      input: { instanceId, dryRun },
+    })
+      .then((result) => {
+        if (result._tag === "Failure") {
+          const message = String(squashAtomCommandFailure(result));
+          setStatusNote(message);
+          toastManager.add({
+            type: "error",
+            title: gt`Antigravity storage migration failed`,
+            description: message,
+          });
+          return;
+        }
+        const value = result.value;
+        if (value.status === "conflict") {
+          const message =
+            value.detail ??
+            gt`Conflict on ${{ count: value.conflictSessionIds.length }} same-UUID sessions with different content. Existing files were kept unchanged.`;
+          setStatusNote(message);
+          toastManager.add({
+            type: "warning",
+            title: gt`Migration paused due to UUID conflict`,
+            description: message,
+          });
+          return;
+        }
+        if (value.status === "dry_run_ok") {
+          const summary = gt`Ready to migrate ${{ copyCount: value.copiedSessionIds.length }} sessions (${{ skipCount: value.skippedIdenticalSessionIds.length }} identical already in shared directory).`;
+          setStatusNote(summary);
+          toastManager.add({
+            type: "info",
+            title: gt`Migration check passed`,
+            description: summary,
+          });
+          return;
+        }
+        const summary = gt`Migrated ${{ copyCount: value.copiedSessionIds.length }} sessions to official agy CLI storage (${{ skipCount: value.skippedIdenticalSessionIds.length }} identical reused).`;
+        setStatusNote(summary);
+        toastManager.add({
+          type: "success",
+          title: gt`Migrated to official AGY CLI directory`,
+          description: summary,
+        });
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+
+  const runRollback = () => {
+    if (busy || readOnly) return;
+    void ensureLocalApi()
+      .dialogs.confirm(
+        gt`Roll back the last storage migration for this Antigravity instance? Sessions modified later in official agy CLI will be preserved in the shared directory.`,
+        { initialFocus: "cancel" },
+      )
+      .then((confirmed) => {
+        if (!confirmed) return;
+        setBusy(true);
+        setStatusNote(null);
+        return rollback({
+          environmentId,
+          input: { instanceId },
+        })
+          .then((result) => {
+            if (result._tag === "Failure") {
+              const message = String(squashAtomCommandFailure(result));
+              setStatusNote(message);
+              toastManager.add({
+                type: "error",
+                title: gt`Could not roll back Antigravity storage migration`,
+                description: message,
+              });
+              return;
+            }
+            const value = result.value;
+            const summary = gt`Restored ${{ mode: value.restoredStorageMode }} mode (removed ${{ removedCount: value.removedFromSharedSessionIds.length }} unmodified migrated copies, preserved ${{ preservedCount: value.preservedModifiedInSharedSessionIds.length }} CLI-updated sessions).`;
+            setStatusNote(summary);
+            toastManager.add({
+              type: "success",
+              title: gt`Rolled back Antigravity storage migration`,
+              description: summary,
+            });
+          })
+          .finally(() => {
+            setBusy(false);
+          });
+      });
+  };
+
+  return storageMode === "isolated" ? (
+    <SettingsRow
+      title={gt`Migrate isolated sessions`}
+      description={gt`Back up and copy existing T3 isolated Antigravity sessions into ~/.gemini/antigravity-cli without altering UUIDs or official CLI settings.`}
+      status={statusNote ?? undefined}
+      control={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || readOnly}
+            onClick={() => runMigrate(true)}
+          >
+            {gt`Check conflicts`}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || readOnly}
+            onClick={() => runMigrate(false)}
+          >
+            {busy ? gt`Migrating…` : gt`Migrate to shared`}
+          </Button>
+        </div>
+      }
+    />
+  ) : (
+    <SettingsRow
+      title={gt`Migration rollback`}
+      description={gt`If you previously migrated from isolated storage, restore isolated mode while keeping any sessions modified afterward in official agy CLI.`}
+      status={statusNote ?? undefined}
+      control={
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy || readOnly}
+          onClick={runRollback}
+        >
+          {busy ? gt`Rolling back…` : gt`Roll back migration`}
+        </Button>
+      }
+    />
   );
 }
 
@@ -632,17 +802,25 @@ export function ProviderInstanceDetail({
       <SettingsSection title={gt`Launch settings`} {...inertWhenReadOnly}>
         {managedRuntime ??
           (driverOption ? (
-            <ProviderSettingsForm
-              definition={driverOption}
-              part="launch"
-              value={instance.config}
-              idPrefix={`provider-instance-${instanceId}`}
-              onChange={(config) => onUpdate(withProviderConfig(instance, config))}
-              managed={
-                instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
-              }
-              environmentId={environmentId}
-            />
+            <>
+              <ProviderSettingsForm
+                definition={driverOption}
+                part="launch"
+                value={instance.config}
+                idPrefix={`provider-instance-${instanceId}`}
+                onChange={(config) => onUpdate(withProviderConfig(instance, config))}
+                managed={
+                  instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
+                }
+                environmentId={environmentId}
+              />
+              <AntigravityStorageMigrationRow
+                environmentId={environmentId}
+                instanceId={instanceId}
+                instance={instance}
+                readOnly={readOnly}
+              />
+            </>
           ) : (
             <SettingsRow
               title={gt`Not supported`}
@@ -731,7 +909,7 @@ export function ProviderInstanceDetail({
         />
       </SettingsSection>
 
-      {provider?.driver === "acpRegistry" ? (
+      {provider?.driver === "acpRegistry" || provider?.nativeSessions?.canList === true ? (
         <AcpSessionManagementSection
           environmentId={environmentId}
           instanceId={instanceId}

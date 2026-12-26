@@ -25,6 +25,7 @@ import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
+import type { AntigravityStorageLayout } from "./acp/AntigravityProfilePaths.ts";
 
 export const ANTIGRAVITY_AUTH_STDOUT_PREFIX =
   "Open the following link to authenticate the ACP server: ";
@@ -91,6 +92,9 @@ export interface AntigravityProfile {
   readonly tokenPath: string;
   readonly browserCommand: string;
   readonly caBundlePath?: string;
+  readonly appDataDirName?: string;
+  readonly managesProfileConfig?: boolean;
+  readonly hasFileToken?: boolean;
 }
 
 export interface AntigravityAuthConfig {
@@ -234,6 +238,13 @@ function antigravityEnvironment(
       : auth.authMethod === "agent-platform" && auth.apiKey
         ? { GOOGLE_API_KEY: auth.apiKey }
         : {};
+  const managesConfig = profile.managesProfileConfig !== false;
+  // In isolated mode, force profile-local file token storage so each instance owns its login.
+  // In shared/custom mode on macOS, omit forced file storage when no disk token exists so `agy acp`
+  // can read the user's official macOS Keychain login created by `agy login`.
+  const forceFileTokenStorage =
+    auth.authMethod === "oauth-personal" &&
+    (managesConfig || profile.platform !== "darwin" || profile.hasFileToken === true);
   return {
     ...environment,
     ...credential,
@@ -242,17 +253,15 @@ function antigravityEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
-    // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps Google sign-ins in one OS keyring
-    // entry for every profile; 1.5.30+ also refuses `--login` while a terminal session is active.
-    // Forced file storage keeps sign-in, chat and logout in the profile; older 1.5 needs SSH_CONNECTION.
-    ...(auth.authMethod === "oauth-personal"
+    ...(managesConfig ? {} : miseDirectories(profile.platform, baseEnv)),
+    ...(forceFileTokenStorage
       ? {
           SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
           AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
         }
       : {}),
     GEMINI_HOME: profile.geminiHome,
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
+    ...(managesConfig || forceFileTokenStorage ? { AGY_ACP_FORCE_FILE_STORAGE: "1" } : {}),
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     BROWSER: profile.browserCommand,
@@ -312,11 +321,13 @@ export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   home: string,
   caBundlePath: string | undefined,
+  options?: { readonly useHostKeychain?: boolean | undefined },
 ) {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
   }
+  const useHostKeychain = options?.useHostKeychain === true;
   return {
     ...environment,
     ...(caBundlePath !== undefined &&
@@ -327,10 +338,15 @@ export function antigravityUsageEnvironment(
     ...miseDirectories(platform, baseEnv),
     HOME: home,
     USERPROFILE: home,
-    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
-    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
-    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
+    GEMINI_CLI_HOME: home,
+    ...(useHostKeychain
+      ? {}
+      : {
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+          // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
+          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+          AGY_ACP_FORCE_FILE_STORAGE: "1",
+        }),
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   };
 }
@@ -634,8 +650,13 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+const JsonObjectStringSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeJsonObjectOption = Schema.decodeUnknownOption(JsonObjectStringSchema);
+const encodeJsonObjectEffect = Schema.encodeEffect(JsonObjectStringSchema);
+
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
+  readonly layout?: AntigravityStorageLayout | undefined;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
@@ -681,9 +702,26 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     );
   }
 
-  const geminiHome = path.resolve(input.profileDirectory);
-  const acpDirectory = path.join(geminiHome, "antigravity-acp");
+  const managesProfileConfig = input.layout ? input.layout.managesProfileConfig : true;
+  const geminiHome = input.layout
+    ? path.resolve(input.layout.geminiHome)
+    : path.resolve(input.profileDirectory);
+  const appDataDirName = input.layout?.appDataDirName ?? "antigravity-acp";
+  const acpDirectory = input.layout
+    ? path.resolve(input.layout.appDataDirectory)
+    : path.join(geminiHome, appDataDirName);
+  const t3StateDir = input.layout
+    ? path.resolve(input.layout.t3InstanceStateDirectory)
+    : geminiHome;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.baseEnv ?? process.env);
+  const hasFileToken = managesProfileConfig
+    ? undefined
+    : (yield* fs
+        .exists(path.join(acpDirectory, "antigravity-oauth-token-unified"))
+        .pipe(Effect.orElseSucceed(() => false))) ||
+      (yield* fs
+        .exists(path.join(acpDirectory, "antigravity-oauth-token"))
+        .pipe(Effect.orElseSucceed(() => false)));
   const profile: AntigravityProfile = {
     platform,
     geminiHome,
@@ -691,6 +729,13 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     tokenPath: path.join(acpDirectory, "acp_token.json"),
     browserCommand,
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
+    ...(input.layout === undefined
+      ? {}
+      : {
+          appDataDirName,
+          managesProfileConfig,
+          ...(hasFileToken === undefined ? {} : { hasFileToken }),
+        }),
   };
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
   yield* Effect.gen(function* () {
@@ -742,47 +787,115 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ),
   );
 
-  for (const directory of [geminiHome, acpDirectory]) {
-    yield* fs
-      .makeDirectory(directory, { recursive: true, mode: 0o700 })
-      .pipe(
-        Effect.mapError(() =>
-          authSupportError("The Antigravity profile directory could not be created."),
-        ),
-      );
-    if (platform !== "win32") {
+  if (managesProfileConfig) {
+    for (const directory of [geminiHome, acpDirectory]) {
       yield* fs
-        .chmod(directory, 0o700)
+        .makeDirectory(directory, { recursive: true, mode: 0o700 })
         .pipe(
           Effect.mapError(() =>
-            authSupportError("The Antigravity profile directory permissions could not be set."),
+            authSupportError("The Antigravity profile directory could not be created."),
           ),
         );
+      if (platform !== "win32") {
+        yield* fs
+          .chmod(directory, 0o700)
+          .pipe(
+            Effect.mapError(() =>
+              authSupportError("The Antigravity profile directory permissions could not be set."),
+            ),
+          );
+      }
     }
-  }
-  yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
-    .pipe(
-      Effect.mapError(() =>
-        authSupportError("The Antigravity profile settings could not be written."),
-      ),
-    );
-  const skillsSync = yield* syncAntigravityUserSkillsConfig({
-    profileDirectory: geminiHome,
-    userHome,
-  });
-  yield* linkAntigravityUserConfig({
-    profileDirectory: geminiHome,
-    userHome,
-    platform,
-    linkSkillDirectories: skillsSync !== "synced",
-  });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({
+    yield* fs
+      .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+      .pipe(
+        Effect.mapError(() =>
+          authSupportError("The Antigravity profile settings could not be written."),
+        ),
+      );
+    const skillsSync = yield* syncAntigravityUserSkillsConfig({
       profileDirectory: geminiHome,
       userHome,
-      clearLegacySkillsCopy: skillsSync !== "failed",
     });
+    yield* linkAntigravityUserConfig({
+      profileDirectory: geminiHome,
+      userHome,
+      platform,
+      linkSkillDirectories: skillsSync !== "synced",
+    });
+    if (platform === "win32") {
+      yield* copyAntigravityUserConfigFiles({
+        profileDirectory: geminiHome,
+        userHome,
+        clearLegacySkillsCopy: skillsSync !== "failed",
+      });
+    }
+  } else {
+    // Shared or custom storage: create missing directories only; NEVER overwrite official
+    // `settings.json`, credentials, hooks, or MCP config, and skip self-linking `~/.gemini`.
+    for (const directory of new Set([t3StateDir, geminiHome, acpDirectory])) {
+      const existed = yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => false));
+      if (!existed) {
+        yield* fs
+          .makeDirectory(directory, { recursive: true, mode: 0o700 })
+          .pipe(
+            Effect.mapError(() =>
+              authSupportError("The Antigravity shared storage directory could not be created."),
+            ),
+          );
+      }
+    }
+    if (
+      auth.authMethod !== "oauth-personal" ||
+      auth.gcpProject.length > 0 ||
+      auth.gcpLocation.length > 0
+    ) {
+      // Preserve all existing official CLI settings keys (`agentMode`, `sharedServer`, etc.) and only merge `auth`/`gcp`.
+      const settingsPath = path.join(acpDirectory, "settings.json");
+      const existingRaw = yield* fs
+        .readFileString(settingsPath)
+        .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+      let baseSettings: Record<string, unknown> | null = {};
+      if (existingRaw !== undefined && existingRaw.trim().length > 0) {
+        const parsed = decodeJsonObjectOption(existingRaw);
+        baseSettings = Option.isSome(parsed) ? { ...parsed.value } : null;
+      }
+      if (baseSettings !== null) {
+        const existingAuth =
+          baseSettings.auth !== null &&
+          typeof baseSettings.auth === "object" &&
+          !Array.isArray(baseSettings.auth)
+            ? (baseSettings.auth as Record<string, unknown>)
+            : {};
+        const gcp = {
+          ...(baseSettings.gcp !== null &&
+          typeof baseSettings.gcp === "object" &&
+          !Array.isArray(baseSettings.gcp)
+            ? (baseSettings.gcp as Record<string, unknown>)
+            : {}),
+          ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
+          ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
+        };
+        const merged = {
+          ...baseSettings,
+          auth: { ...existingAuth, type: auth.authMethod },
+          ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
+        };
+        const encodedMerged = yield* encodeJsonObjectEffect(merged).pipe(
+          Effect.mapError(() =>
+            authSupportError("The Antigravity shared profile settings could not be encoded."),
+          ),
+        );
+        yield* writeFileStringAtomically({
+          filePath: settingsPath,
+          contents: `${encodedMerged}\n`,
+        }).pipe(
+          Effect.mapError(() =>
+            authSupportError("The Antigravity shared profile settings could not be updated."),
+          ),
+        );
+      }
+    }
   }
   return profile;
 });
@@ -803,7 +916,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       input.profile.geminiHome,
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
-      "antigravity-acp",
+      input.profile.appDataDirName ?? "antigravity-acp",
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,

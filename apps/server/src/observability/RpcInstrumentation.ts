@@ -301,6 +301,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.t3CodeSSyncThread]: "orchestration",
   [WS_METHODS.t3CodeSSyncThreads]: "orchestration",
   [WS_METHODS.t3CodeSPurgeThread]: "orchestration",
+  [WS_METHODS.t3CodeSInspectThreadPurge]: "orchestration",
+  [WS_METHODS.t3CodeSMigrateAntigravityStore]: "provider",
+  [WS_METHODS.t3CodeSRollbackAntigravityMigration]: "provider",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 /** Every RPC method name. A method tag outside this set is not a name from the code. */

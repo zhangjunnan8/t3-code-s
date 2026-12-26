@@ -58,6 +58,8 @@ type AntigravityTextRuntime = Pick<
 
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
+  readonly geminiHome?: string | undefined;
+  readonly appDataDirectory?: string | undefined;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
@@ -101,10 +103,9 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = isAntigravityTextGenerationAvailable(options.profileDirectory).pipe(
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-  );
+  const available = isAntigravityTextGenerationAvailable(
+    options.geminiHome ?? options.profileDirectory,
+  ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
 
   const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(
     function* <S extends Schema.Top>(input: TextGenerationOperations.Request<S>) {
@@ -125,6 +126,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
         yield* Effect.addFinalizer(() =>
           removeAntigravitySessionFiles({
             profileDirectory: options.profileDirectory,
+            appDataDirectory: options.appDataDirectory,
             sessionId,
             cwd,
           }).pipe(

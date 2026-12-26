@@ -175,6 +175,17 @@ export const AppearanceContrast = Schema.Int.check(
 );
 export type AppearanceContrast = typeof AppearanceContrast.Type;
 const DEFAULT_APPEARANCE_CONTRAST: AppearanceContrast = 100;
+
+export const MIN_REMOTE_FILE_CONFIRM_THRESHOLD_MB = 0;
+export const MAX_REMOTE_FILE_CONFIRM_THRESHOLD_MB = 2048;
+export const DEFAULT_REMOTE_FILE_CONFIRM_THRESHOLD_MB = 10;
+export const RemoteFileConfirmThresholdMb = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_REMOTE_FILE_CONFIRM_THRESHOLD_MB,
+    maximum: MAX_REMOTE_FILE_CONFIRM_THRESHOLD_MB,
+  }),
+);
+export type RemoteFileConfirmThresholdMb = typeof RemoteFileConfirmThresholdMb.Type;
 export const MIN_PANEL_ANIMATION_DURATION_MS = 0;
 export const MAX_PANEL_ANIMATION_DURATION_MS = 400;
 export const PanelAnimationDurationMs = Schema.Int.check(
@@ -542,6 +553,9 @@ export const ClientSettingsSchema = Schema.Struct({
   confirmTerminalClose: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   confirmThreadDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   confirmThreadUnpin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  remoteFileConfirmThresholdMb: RemoteFileConfirmThresholdMb.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_REMOTE_FILE_CONFIRM_THRESHOLD_MB)),
+  ),
   diffFilesCollapsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   diffIgnoreWhitespace: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   diffLayout: DiffLayout.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_DIFF_LAYOUT))),
@@ -990,6 +1004,16 @@ const antigravityGcpFieldVisibility = {
   values: ["oauth-business", "agent-platform"],
 } satisfies ProviderSettingsFormAnnotation["visibleWhen"];
 
+const ANTIGRAVITY_STORAGE_MODES = [
+  { value: "isolated", label: "Isolated T3 directory" },
+  { value: "shared", label: "Official AGY CLI directory (recommended)" },
+  { value: "custom", label: "Custom directory" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+export const AntigravityStorageMode = Schema.Literals(
+  ANTIGRAVITY_STORAGE_MODES.map((mode) => mode.value),
+);
+export type AntigravityStorageMode = typeof AntigravityStorageMode.Type;
+
 export const AntigravitySettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
@@ -1051,6 +1075,31 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    storageMode: AntigravityStorageMode.pipe(
+      Schema.withDecodingDefault(Effect.succeed("isolated" as const)),
+      Schema.annotateKey({
+        title: "Session storage",
+        description:
+          "Shared mode uses ~/.gemini/antigravity-cli so T3 Code S and official agy CLI share the same sessions.",
+        providerSettingsForm: {
+          control: "select",
+          options: ANTIGRAVITY_STORAGE_MODES,
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    customDataDir: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Custom data directory",
+        description: "Path to a custom .gemini or antigravity-cli data directory.",
+        providerSettingsForm: {
+          placeholder: "~/.gemini/antigravity-cli",
+          clearWhenEmpty: "omit",
+          visibleWhen: { field: "storageMode", values: ["custom"] },
+        },
+      }),
+    ),
     binaryPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -1064,7 +1113,17 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  {
+    order: [
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "storageMode",
+      "customDataDir",
+      "binaryPath",
+    ],
+  },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 

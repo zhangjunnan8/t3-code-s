@@ -996,7 +996,7 @@ function ProviderInstanceEntry({
   const allProjects = useProjects();
   const secretSources = useSecretSources(environmentId);
   const acpProjects =
-    liveProvider?.driver === "acpRegistry"
+    liveProvider?.driver === "acpRegistry" || liveProvider?.nativeSessions?.canList === true
       ? allProjects.filter((project) => project.environmentId === environmentId)
       : undefined;
   const [storedSaves, setSaves] = useState(() => trackProviderInstance(explicitInstance));

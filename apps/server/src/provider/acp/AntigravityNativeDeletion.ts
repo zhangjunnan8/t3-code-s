@@ -5,6 +5,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import { detectAntigravityExternalActivity } from "./AntigravitySessionFiles.ts";
+
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 const missing = (cause: unknown) =>
   typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT";
@@ -14,12 +16,17 @@ const stat = (path: string) =>
     throw cause;
   });
 
-/** agy conversations only opens ~/.gemini/antigravity-cli. Point that one directory at
- * the bound ACP instance in a disposable home. It never sees the person's default store. */
+/**
+ * `agy conversations` only opens `~/.gemini/antigravity-cli`. Point that one directory at the
+ * bound instance's store in a disposable home so isolated and custom stores work identically and
+ * shared stores still get strict dry-run single-match verification before deletion.
+ */
 export async function prepareAntigravityDeletion(input: {
   executable: string;
   platform: NodeJS.Platform;
   profile: string;
+  appDataDirectory?: string | undefined;
+  allowSymlinkStoreRoot?: boolean | undefined;
   environment: NodeJS.ProcessEnv;
   id: string;
   cwd: string;
@@ -27,33 +34,90 @@ export async function prepareAntigravityDeletion(input: {
   const { id } = input;
   if (!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id))
     throw new Error("Antigravity 会话 ID 无效。");
-  const store = NodePath.resolve(input.profile, "antigravity-acp");
-  const assertDirectory = async (directory: string) => {
+
+  const configuredStore =
+    input.appDataDirectory !== undefined
+      ? NodePath.resolve(input.appDataDirectory)
+      : NodePath.resolve(input.profile, "antigravity-acp");
+
+  const resolveStore = async (): Promise<string | undefined> => {
+    const info = await stat(configuredStore);
+    if (!info) return undefined;
+    if (info.isSymbolicLink()) {
+      if (!input.allowSymlinkStoreRoot) {
+        throw new Error("Antigravity 会话目录不是普通目录。");
+      }
+      const resolved = await NodeFSP.realpath(configuredStore);
+      const targetInfo = await stat(resolved);
+      if (!targetInfo?.isDirectory()) {
+        throw new Error("Antigravity 会话目录不是普通目录。");
+      }
+      return resolved;
+    }
+    if (!info.isDirectory()) {
+      throw new Error("Antigravity 会话目录不是普通目录。");
+    }
+    return configuredStore;
+  };
+
+  const assertInnerDirectory = async (directory: string) => {
     const info = await stat(directory);
     if (info && (!info.isDirectory() || info.isSymbolicLink()))
       throw new Error("Antigravity 会话目录不是普通目录。");
   };
+
   const files = [
     "conversations/" + id + ".pb",
     "conversations/" + id + ".db",
     "conversations/" + id + ".db-wal",
     "conversations/" + id + ".db-shm",
   ];
+  const extraFiles = ["implicit/" + id + ".pb", "annotations/" + id + ".pbtxt"];
+
   const checkPaths = async () => {
-    await assertDirectory(store);
-    for (const sub of ["conversations", "brain", "implicit"])
-      await assertDirectory(NodePath.join(store, sub));
-    for (const file of [...files, "implicit/" + id + ".pb"]) {
+    const store = await resolveStore();
+    if (!store) return undefined;
+    for (const sub of ["conversations", "brain", "implicit", "annotations"]) {
+      await assertInnerDirectory(NodePath.join(store, sub));
+    }
+    for (const file of [...files, ...extraFiles]) {
       const info = await stat(NodePath.join(store, file));
       if (info && (!info.isFile() || info.isSymbolicLink()))
         throw new Error("Antigravity 会话文件类型异常。");
     }
-    await assertDirectory(NodePath.join(store, "brain", id));
+    await assertInnerDirectory(NodePath.join(store, "brain", id));
+    return store;
   };
+
   await checkPaths();
+  const activeCheck = await detectAntigravityExternalActivity({
+    profileDirectory: input.profile,
+    appDataDirectory: configuredStore,
+    sessionId: id,
+    executablePath: input.executable,
+    environment: input.environment,
+    cwd: input.cwd,
+  });
+  if (activeCheck.active) {
+    throw new Error("该会话正在官方 AGY CLI 中运行，请等待当前轮次完成后再彻底删除。");
+  }
+
   const invoke = async (remove: boolean) => {
-    await checkPaths();
-    if (!(await stat(store))) return;
+    const store = await checkPaths();
+    if (!store) return;
+    if (remove) {
+      const liveActivity = await detectAntigravityExternalActivity({
+        profileDirectory: input.profile,
+        appDataDirectory: store,
+        sessionId: id,
+        executablePath: input.executable,
+        environment: input.environment,
+        cwd: input.cwd,
+      });
+      if (liveActivity.active) {
+        throw new Error("该会话正在官方 AGY CLI 中运行，已停止删除以保护活跃会话。");
+      }
+    }
     const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-agy-delete-"));
     const gemini = NodePath.join(home, ".gemini");
     const link = NodePath.join(gemini, "antigravity-cli");
@@ -124,10 +188,16 @@ export async function prepareAntigravityDeletion(input: {
           throw new Error("会话附件目录已改变。");
         await NodeFSP.rm(brain, { recursive: true });
       }
-      const implicit = NodePath.join(store, "implicit", id + ".pb");
-      if (await stat(implicit)) await NodeFSP.unlink(implicit);
-      if ((await stat(brain)) || (await stat(implicit)))
+      for (const rel of extraFiles) {
+        const extra = NodePath.join(store, rel);
+        if (await stat(extra)) await NodeFSP.unlink(extra);
+      }
+      if (
+        (await stat(brain)) ||
+        (await Promise.all(extraFiles.map((rel) => stat(NodePath.join(store, rel))))).some(Boolean)
+      ) {
         throw new Error("Antigravity 仍保留这个会话的附件。");
+      }
     } finally {
       await cleanup();
     }

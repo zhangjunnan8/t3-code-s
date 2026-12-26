@@ -14,10 +14,14 @@ import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
+import { providerClients } from "./providerClients.ts";
+import { withProviderEnabled } from "./providerInstanceSettings.ts";
+import { deriveProviderSettingsFields, readSelectValue } from "./providerSettingsForm.ts";
 import {
   addProviderTo,
   chooseAcpAgent,
   chooseNewProvider,
+  newProviderInstance,
   newProviderOptions,
   hasNewProviderInput,
   newProviderAwaitsSignIn,
@@ -273,5 +277,69 @@ describe("new provider", () => {
       view({ ...form, choice: refused }, environment("mac", saved), environment("mini", saved))
         .targets.complete,
     ).toBe(false);
+  });
+
+  it("defaults brand-new Antigravity instances to shared official CLI storage while keeping existing instances isolated", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    expect(
+      newProviderInstance({
+        driver: antigravity,
+        label: "AGY Shared",
+        accentColor: "",
+        instanceIdOverride: null,
+        config: undefined,
+      }),
+    ).toEqual({
+      driver: "antigravity",
+      enabled: true,
+      displayName: "AGY Shared",
+      config: { storageMode: "shared" },
+    });
+    expect(
+      newProviderInstance({
+        driver: antigravity,
+        label: "AGY Isolated",
+        accentColor: "",
+        instanceIdOverride: null,
+        config: { storageMode: "isolated" },
+      }),
+    ).toEqual({
+      driver: "antigravity",
+      enabled: true,
+      displayName: "AGY Isolated",
+      config: { storageMode: "isolated" },
+    });
+
+    // Unconfigured built-in Antigravity enabled for the first time gets shared storage.
+    expect(withProviderEnabled({ driver: antigravity }, true)).toEqual({
+      driver: "antigravity",
+      enabled: true,
+      config: { storageMode: "shared" },
+    });
+    // Existing saved Antigravity instance keeps its existing config (decoding to isolated).
+    expect(
+      withProviderEnabled(
+        { driver: antigravity, enabled: false, config: { enabled: false } },
+        true,
+      ),
+    ).toEqual({
+      driver: "antigravity",
+      enabled: true,
+      config: { enabled: true },
+    });
+
+    const agyDefinition = providerClients.get(antigravity)!;
+    const isolatedFields = deriveProviderSettingsFields(agyDefinition, {});
+    const storageField = isolatedFields.find((field) => field.key === "storageMode")!;
+    expect(readSelectValue({}, "storageMode", storageField.options)).toBe("isolated");
+    expect(readSelectValue({ storageMode: "shared" }, "storageMode", storageField.options)).toBe(
+      "shared",
+    );
+    expect(isolatedFields.some((field) => field.key === "customDataDir")).toBe(false);
+    expect(
+      deriveProviderSettingsFields(agyDefinition, { storageMode: "custom" }).some(
+        (field) => field.key === "customDataDir",
+      ),
+    ).toBe(true);
   });
 });

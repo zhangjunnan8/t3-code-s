@@ -276,10 +276,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
-  // T3 Code S: provider history sync and permanent delete change thread content.
+  // T3 Code S: provider history sync and permanent delete change thread content; AGY migration manages providers.
   [WS_METHODS.t3CodeSSyncThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.t3CodeSSyncThreads]: AuthOrchestrationOperateScope,
   [WS_METHODS.t3CodeSPurgeThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.t3CodeSInspectThreadPurge]: AuthOrchestrationReadScope,
+  [WS_METHODS.t3CodeSMigrateAntigravityStore]: AuthProvidersManageScope,
+  [WS_METHODS.t3CodeSRollbackAntigravityMigration]: AuthProvidersManageScope,
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {

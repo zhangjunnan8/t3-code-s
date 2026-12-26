@@ -18,6 +18,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -27,6 +28,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
+import * as T3CodeSHistorySync from "../t3-code-s/HistorySync.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
@@ -84,6 +86,7 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
   const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
+  const historySyncOption = yield* Effect.serviceOption(T3CodeSHistorySync.T3CodeSHistorySync);
   const random = yield* SecureRandom.SecureRandom;
   const sql = yield* SqlClient.SqlClient;
 
@@ -208,21 +211,45 @@ const make = Effect.gen(function* () {
       ),
     );
     const copyHistory = (threadId: ThreadId) =>
-      agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message:
-                cause._tag === "NativeHistoryUnsupportedError"
-                  ? "This agent can resume the session but cannot load its history."
-                  : "Could not import the ACP session history.",
-              threadId,
-              cause,
-            }),
-        ),
-        Effect.as({ threadId, imported: true } as const),
-      );
+      instance.driverKind === "antigravity" && Option.isSome(historySyncOption)
+        ? historySyncOption.value.syncThread({ threadId }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistryOperationError({
+                  reason: "session_import_failed",
+                  message: "Could not import the Antigravity session history.",
+                  threadId,
+                  cause,
+                }),
+            ),
+            Effect.flatMap((result) =>
+              result.status === "skipped" &&
+              (result.reason === "provider_active" || result.reason === "diverged")
+                ? Effect.fail(
+                    new AcpRegistryOperationError({
+                      reason: "session_import_failed",
+                      message: result.detail ?? "Could not import the Antigravity session history.",
+                      threadId,
+                    }),
+                  )
+                : Effect.succeed({ threadId, imported: true } as const),
+            ),
+          )
+        : agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistryOperationError({
+                  reason: "session_import_failed",
+                  message:
+                    cause._tag === "NativeHistoryUnsupportedError"
+                      ? "This agent can resume the session but cannot load its history."
+                      : "Could not import the ACP session history.",
+                  threadId,
+                  cause,
+                }),
+            ),
+            Effect.as({ threadId, imported: true } as const),
+          );
     if (existing !== null) {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)

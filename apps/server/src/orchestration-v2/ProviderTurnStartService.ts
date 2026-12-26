@@ -63,6 +63,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as T3CodeSPreResumeSync from "../t3-code-s/PreResumeSync.ts";
 import {
   makeFindRemovedWorktree,
   makeRestoreMissingWorktree,
@@ -513,6 +514,9 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const preResumeSyncOption = yield* Effect.serviceOption(
+      T3CodeSPreResumeSync.T3CodeSPreResumeSyncRegistry,
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1027,8 +1031,8 @@ export const layer: Layer.Layer<
       sharedPaths: ReadonlySet<string> | undefined,
     ) {
       const { runId, threadId } = input;
-      const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
-      const run = projection.runs.find((candidate) => candidate.id === runId);
+      let projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
+      let run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
@@ -1047,6 +1051,68 @@ export const layer: Layer.Layer<
         if (cwd !== null) policyPaths.push(cwd);
         if (policyPaths.some((folder) => !sharedPaths.has(folder))) {
           return { retryCheckout: { thread: projection.thread, policyPaths } };
+        }
+      }
+      const initialProviderThread = projection.providerThreads.find(
+        (candidate) => candidate.id === run?.providerThreadId,
+      );
+      if (
+        Option.isSome(preResumeSyncOption) &&
+        initialProviderThread?.driver === "antigravity" &&
+        initialProviderThread.nativeThreadRef?.nativeId != null
+      ) {
+        const preResumeOutcome = yield* preResumeSyncOption.value.run({
+          threadId: projection.thread.id,
+          allowActiveRunId: run.id,
+          ceiling: run.requestedAt,
+        });
+        if (preResumeOutcome.blocked) {
+          const blockedRootNode = projection.nodes.find(
+            (candidate) => candidate.id === run?.rootNodeId,
+          );
+          const blockedAttempt = projection.attempts.find(
+            (candidate) => candidate.id === run?.activeAttemptId,
+          );
+          if (blockedRootNode !== undefined && blockedAttempt !== undefined) {
+            const detail =
+              preResumeOutcome.detail ??
+              "This session is currently active in the official Antigravity CLI or has diverged.";
+            yield* writeBeforeStart({
+              run,
+              rootNode: blockedRootNode,
+              attempt: blockedAttempt,
+              turnItems: projection.turnItems,
+              signal: "antigravity-pre-resume-blocked",
+              status: "failed",
+              now: yield* DateTime.now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: initialProviderThread.id,
+              item: {
+                type: "error",
+                title: "Antigravity session cannot resume right now",
+                failure: makeProviderFailure({
+                  class: "provider_error",
+                  code: "thread_in_use_or_diverged",
+                  message: detail,
+                }),
+              },
+            });
+          }
+          return;
+        }
+        if ((preResumeOutcome.importedTurns ?? 0) > 0) {
+          projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
+          const refreshedRun = projection.runs.find((candidate) => candidate.id === runId);
+          if (refreshedRun === undefined) {
+            return yield* new ProviderTurnStartError({
+              runId,
+              cause: `Run ${runId} was not found after pre-resume sync.`,
+            });
+          }
+          if (projection.thread.deletedAt != null || refreshedRun.status !== "starting") {
+            return;
+          }
+          run = refreshedRun;
         }
       }
       captureStartingRun(run);
