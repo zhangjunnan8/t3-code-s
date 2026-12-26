@@ -13,6 +13,7 @@ import {
   type LucideIcon,
   ListTreeIcon,
   UngroupIcon,
+  ListMinusIcon,
   MailOpenIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
@@ -46,6 +47,7 @@ const ICONS: Record<string, LucideIcon> = {
   "folder-plus": FolderPlusIcon,
   "git-branch": GitBranchIcon,
   hash: HashIcon,
+  "list-minus": ListMinusIcon,
   "mail-open": MailOpenIcon,
   "message-square": MessageSquareIcon,
   "message-square-plus": MessageSquarePlusIcon,
@@ -88,7 +90,11 @@ export function useCommandPaletteThreadActions(input: {
       value: `thread-action:${item.id}`,
       searchTerms: [...(SEARCH_TERMS[item.id] ?? [])],
       title: item.label,
-      icon: Icon ? <Icon className={ITEM_ICON_CLASS} /> : null,
+      icon: Icon ? (
+        <Icon
+          className={item.id === "purge-native" ? "size-4 text-destructive" : ITEM_ICON_CLASS}
+        />
+      ) : null,
       ...(item.detail ? { description: item.detail } : {}),
       ...(item.disabled ? { disabled: true } : {}),
     };

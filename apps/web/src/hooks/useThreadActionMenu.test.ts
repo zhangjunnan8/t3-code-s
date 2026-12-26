@@ -45,6 +45,11 @@ vi.mock("../components/ThreadGroupDialog", () => ({
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));
+vi.mock("../state/t3-code-s", () => ({
+  supportsSessionTools: () => false,
+  openPurge: vi.fn(),
+  refreshThread: vi.fn(),
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),

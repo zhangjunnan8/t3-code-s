@@ -13,8 +13,8 @@ const getArg = (flag, fallback) => {
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
 };
 
-const baseRef = getArg("--base", "v0.1.15");
-const prevSRef = getArg("--prev-s", "t3s/src/0.1.15-s.2");
+const baseRef = getArg("--base", "v0.1.18");
+const prevSRef = getArg("--prev-s", "t3s/src/0.1.15-s.3");
 const skipGenerate = args.includes("--skip-generate");
 
 const S_ZH_OVERRIDES = new Map([

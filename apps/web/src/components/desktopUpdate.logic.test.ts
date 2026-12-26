@@ -39,6 +39,16 @@ describe("desktop update button state", () => {
     expect(getDesktopUpdateActionError(result)).toBeNull();
   });
 
+  it("describes a downloaded Mac DMG as a manual Finder action", () => {
+    const state: DesktopUpdateState = {
+      ...baseState,
+      installationMode: "manual-dmg",
+      status: "downloaded",
+      downloadedVersion: "1.2.3-s.4",
+    };
+    expect(getDesktopUpdateButtonTooltip(state)).toContain("Downloads");
+    expect(getDesktopUpdateButtonTooltip(state)).not.toContain("restart");
+  });
   it("keeps retry action available after a download error", () => {
     const state: DesktopUpdateState = {
       ...baseState,

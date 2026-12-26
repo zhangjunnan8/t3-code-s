@@ -278,6 +278,8 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
+import { openPurge, refreshThread, supportsSessionTools } from "../state/t3-code-s";
+import { RefreshHistoryButton } from "./t3-code-s/SessionTools";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -3460,6 +3462,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
                 supports: {
+                  t3CodeSSessions: supportsSessionTools(thread.environmentId),
                   settlement: configLoaded,
                   snooze: configLoaded,
                   pinning: configLoaded,
@@ -3624,6 +3627,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }
             return;
           }
+          case "sync-codex":
+            return void refreshThread(threadRef);
+          case "purge-native":
+            return openPurge(threadRef, thread.title);
           case "delete": {
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
@@ -3812,6 +3819,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }}
           >
             <SidebarThreadHeader
+              refreshHistory={<RefreshHistoryButton />}
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
                 <SidebarProjectScopeMenu

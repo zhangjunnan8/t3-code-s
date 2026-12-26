@@ -44,6 +44,7 @@ import {
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { confirmPermanentThreadDeletion, supportsPermanentDeletion } from "../../state/t3-code-s";
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
@@ -257,6 +258,24 @@ function confirmThreadDeletion(
   thread: EnvironmentThreadShell,
 ) {
   if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
+  if (supportsPermanentDeletion(thread.environmentId)) {
+    Dialog.alert(m(msg("Delete thread?")), thread.title, [
+      { text: m(msg("Cancel")), style: "cancel" },
+      {
+        text: m(msg("Delete only from T3")),
+        style: "destructive",
+        onPress: () => {
+          void executeAction("delete", thread);
+        },
+      },
+      {
+        text: m(msg("Delete from T3 and CLI…")),
+        style: "destructive",
+        onPress: () => confirmPermanentThreadDeletion(thread, m),
+      },
+    ]);
+    return;
+  }
   const title = m(msg("Delete thread?"));
   const message = m(
     msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,

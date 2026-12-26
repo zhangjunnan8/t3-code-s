@@ -4,7 +4,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { msg } from "gt-react-native";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
@@ -14,7 +15,6 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../features/archive/useArchivedThreadSnapshots";
 import { createPermanentThreadDeletion } from "../features/home/permanent-thread-deletion";
 import * as Dialog from "../components/ui/Dialog";
-import { m } from "../i18n/messages";
 
 const purge = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "t3-code-s:purge",
@@ -29,7 +29,8 @@ export function supportsPermanentDeletion(environmentId: EnvironmentId) {
 }
 
 export const confirmPermanentThreadDeletion = createPermanentThreadDeletion({
-  canDelete: (thread) => {
+  dialog: Dialog,
+  canDelete: (thread, m) => {
     if (
       !supportsPermanentDeletion(thread.environmentId) ||
       !appAtomRegistry.get(purge.permissionAtom(thread.environmentId))

@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { T3CodeSPurgeThreadResult } from "@t3tools/contracts";
-import * as Dialog from "../../components/ui/Dialog";
+import type { T3CodeSPurgeThreadResult } from "@t3tools/contracts/t3-code-s";
+import { mSource } from "gt-react-native";
+import type { ConfirmDialogRequest } from "../../components/ui/Dialog.types";
 import { createPermanentThreadDeletion } from "./permanent-thread-deletion";
 
-vi.mock("../../components/ui/Dialog", () => ({ confirm: vi.fn(), alert: vi.fn() }));
-vi.mock("gt-react-native", () => ({ msg: (text: string) => text }));
-vi.mock("../../i18n/messages", () => ({ m: (text: string) => text }));
 const thread = {
   environmentId: "remote",
   id: "thread",
@@ -20,16 +18,15 @@ const success = {
 } as T3CodeSPurgeThreadResult;
 
 function setup() {
-  vi.mocked(Dialog.confirm).mockClear();
-  vi.mocked(Dialog.alert).mockClear();
   const deps = {
+    dialog: { confirm: vi.fn<(request: ConfirmDialogRequest) => void>(), alert: vi.fn() },
     canDelete: vi.fn(() => true),
     run: vi.fn(async () => success),
     onDeleted: vi.fn(),
   };
   const confirm = createPermanentThreadDeletion(deps);
-  confirm(thread);
-  const prompt = vi.mocked(Dialog.confirm).mock.calls.at(-1)![0];
+  confirm(thread, mSource);
+  const prompt = deps.dialog.confirm.mock.calls.at(-1)![0];
   return { deps, confirm, prompt };
 }
 describe("permanent deletion confirmation", () => {
@@ -53,7 +50,7 @@ describe("permanent deletion confirmation", () => {
     deps.run.mockRejectedValue(new Error("Title changed on the host"));
     await prompt.onConfirm();
     expect(deps.onDeleted).not.toHaveBeenCalled();
-    expect(Dialog.alert).toHaveBeenLastCalledWith(
+    expect(deps.dialog.alert).toHaveBeenLastCalledWith(
       "Could not delete thread",
       "Title changed on the host",
     );

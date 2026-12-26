@@ -2,6 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -46,6 +47,10 @@ function buildSanitizedEnv() {
       .filter(Boolean)
       .join(" ");
   }
+  const pathKey = Object.keys(cleanEnv).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  cleanEnv[pathKey] = [NodePath.join(repoRoot, "node_modules", ".bin"), cleanEnv[pathKey]]
+    .filter(Boolean)
+    .join(NodePath.delimiter);
   cleanEnv.CI = "1";
   return { cleanEnv, removedKeys: removedKeys.sort() };
 }
@@ -183,7 +188,14 @@ const TARGETED_WORKSPACE_TESTS = [
     id: "07b-test-client-runtime",
     label: "S targeted tests: packages/client-runtime",
     workspace: "packages/client-runtime",
-    vpArgs: ["test", "run", "src/authorization/remote.test.ts", "src/relay/managedRelay.test.ts"],
+    vpArgs: [
+      "test",
+      "run",
+      "src/connection/diagnosis.test.ts",
+      "src/state/usageAccess.test.ts",
+      "src/authorization/remote.test.ts",
+      "src/relay/managedRelay.test.ts",
+    ],
   },
   {
     id: "07c-test-desktop",
@@ -214,6 +226,8 @@ const TARGETED_WORKSPACE_TESTS = [
     vpArgs: [
       "test",
       "run",
+      "src/persistence/Sqlite.test.ts",
+      "src/persistence/T3sUpgrade.test.ts",
       "src/telemetry/T3sNoopAnalytics.test.ts",
       "src/telemetry/AnalyticsService.test.ts",
       "src/auth/McpOAuth.test.ts",
@@ -231,6 +245,7 @@ const TARGETED_WORKSPACE_TESTS = [
       "run",
       "src/components/desktopUpdate.logic.test.ts",
       "src/components/threadActionMenu.logic.test.ts",
+      "src/hooks/useThreadActionMenu.test.ts",
     ],
   },
   {
@@ -267,7 +282,12 @@ const TARGETED_WORKSPACE_TESTS = [
     id: "07h-test-root-scripts",
     label: "S targeted tests: root packaging scripts",
     workspace: ".",
-    vpArgs: ["test", "run", "scripts/linux-after-pack.test.ts"],
+    vpArgs: [
+      "test",
+      "run",
+      "scripts/linux-after-pack.test.ts",
+      "scripts/build-desktop-artifact.test.ts",
+    ],
   },
 ];
 
@@ -293,9 +313,8 @@ const plannedSteps = [
   pnpmStep("01-brand-check", "Full source brand check", "t3s:brand:check"),
   pnpmStep("02-i18n-check", "Translation catalog check", "i18n:check"),
   pnpmStep("03-fmt-check", "Code formatting check", "fmt:check"),
-  pnpmStep("04-lint", "Monorepo oxlint check", "lint"),
+  pnpmStep("04-check", "Workspace lint and typecheck", "check"),
   pnpmStep("05-knip-check", "Unused code & dependency check", "knip:check"),
-  pnpmStep("06-typecheck", "Workspace typecheck", "typecheck"),
   ...TARGETED_WORKSPACE_TESTS.map((t) => ({
     id: t.id,
     label: t.label,
@@ -325,17 +344,31 @@ const startedAt = Date.now();
 const results = [];
 let failed = false;
 
-for (const step of plannedSteps) {
-  const res = await runStep({
-    ...step,
-    env: cleanEnv,
-    logFile: NodePath.join(logDir, `${step.id}.log`),
-  });
-  results.push(res);
-  if (res.exitCode !== 0) {
-    failed = true;
-    break;
+const testHome = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3s-gates-"));
+try {
+  for (const step of plannedSteps) {
+    const env = step.id.startsWith("07")
+      ? {
+          ...cleanEnv,
+          T3CODE_HOME: NodePath.join(testHome, step.id, "t3"),
+          CODEX_HOME: NodePath.join(testHome, step.id, "codex"),
+          CLAUDE_CONFIG_DIR: NodePath.join(testHome, step.id, "claude"),
+          GEMINI_CLI_HOME: NodePath.join(testHome, step.id, "gemini"),
+        }
+      : cleanEnv;
+    const res = await runStep({
+      ...step,
+      env,
+      logFile: NodePath.join(logDir, `${step.id}.log`),
+    });
+    results.push(res);
+    if (res.exitCode !== 0) {
+      failed = true;
+      break;
+    }
   }
+} finally {
+  await NodeFSP.rm(testHome, { recursive: true, force: true });
 }
 
 const summary = {

@@ -216,9 +216,9 @@ export async function confirmAndInstallLocalUpdate(
   if (!version) return;
   const m = await getMessages();
   try {
-    const confirmed = await requestConfirmDialog(
-      getDesktopUpdateInstallConfirmationMessage(state, m),
-      {
+    const confirmed =
+      state.installationMode === "manual-dmg" ||
+      (await requestConfirmDialog(getDesktopUpdateInstallConfirmationMessage(state, m), {
         initialFocus: "confirm",
         details:
           state.releaseNotes.length > 0 ? (
@@ -226,8 +226,7 @@ export async function confirmAndInstallLocalUpdate(
               <SidebarUpdateReleaseNotes embedded shell={bridge} state={state} />
             </section>
           ) : null,
-      },
-    );
+      }));
     if (!confirmed) return;
   } catch (error) {
     toastUpdateError(
@@ -326,7 +325,9 @@ function SidebarUpdateControl() {
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
   const localUpdateVersion =
-    state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
+    state && state.installationMode !== "manual-dmg" && action !== "none"
+      ? getDesktopUpdateDownloadedVersion(state)
+      : null;
   // A ready installer stays on the version the user confirmed. Only a download refreshes the feed.
   const everything = useUpdateEverything(
     localUpdateVersion,
@@ -467,13 +468,13 @@ function SidebarUpdateControl() {
     setIsActionPending(true);
     const result = await settlePromise(() =>
       everything.run({
-        ...(bridge && action === "download"
+        ...(bridge && state?.installationMode !== "manual-dmg" && action === "download"
           ? {
               downloadLocal: (reportError) =>
                 downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
             }
           : {}),
-        ...(bridge && action !== "none"
+        ...(bridge && state?.installationMode !== "manual-dmg" && action !== "none"
           ? {
               installLocal: (reportError, version) =>
                 installLocalUpdate(bridge, version, reportError),
@@ -515,7 +516,7 @@ function SidebarUpdateControl() {
       rows={everything.rows}
       notes={
         manualVersion
-          ? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]
+          ? [gt`Update T3 Code S to ${{ version: manualVersion }} manually on this machine.`]
           : []
       }
       releaseNotes={

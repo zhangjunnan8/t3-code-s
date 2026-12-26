@@ -3,13 +3,14 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { WS_METHODS, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Atom from "effect/reactivity/Atom";
+import { getMessages, msg } from "gt-react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations, environmentSummaries } from "./presentation";
-import { m } from "../i18n/messages";
 import { toastManager } from "../components/ui/toast";
 
 const sync = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -44,6 +45,7 @@ export function openPurge(thread: ScopedThreadRef, title: string) {
 }
 
 export async function refreshThread(thread: ScopedThreadRef) {
+  const m = await getMessages();
   const response = await runAtomCommand(
     appAtomRegistry,
     single,
@@ -72,7 +74,7 @@ export async function refreshThread(thread: ScopedThreadRef) {
     title: result.reason ? m(skipped[result.reason]) : m(msg("Codex history refreshed")),
     description: result.projectConflict
       ? m(msg("Check the Codex project and workspace folder. The current project was kept."))
-      : m(msg("Added {count} turns."), { count: result.importedTurns }),
+      : m(msg`Added ${{ count: result.importedTurns }} turns.`),
   });
 }
 
