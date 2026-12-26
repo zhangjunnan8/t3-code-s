@@ -241,11 +241,10 @@ function antigravityEnvironment(
         : {};
   const managesConfig = profile.managesProfileConfig !== false;
   // In isolated mode, force profile-local file token storage so each instance owns its login.
-  // In shared/custom mode on macOS, omit forced file storage when no disk token exists so `agy acp`
-  // can read the user's official macOS Keychain login created by `agy login`.
+  // In shared mode across Windows (Credential Manager), macOS (Keychain), and Linux (Secret Service),
+  // omit forced file storage when no disk token exists so `agy acp` reuses the official `agy login`.
   const forceFileTokenStorage =
-    auth.authMethod === "oauth-personal" &&
-    (managesConfig || profile.platform !== "darwin" || profile.hasFileToken === true);
+    auth.authMethod === "oauth-personal" && (managesConfig || profile.hasFileToken === true);
   return {
     ...environment,
     ...credential,

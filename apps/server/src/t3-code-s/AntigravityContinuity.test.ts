@@ -615,6 +615,27 @@ describe("Antigravity shared storage, profile protection, discovery, and quota p
         expect(yield* macUsage.accountEmail).toBe("keychain@example.com");
         expect(seenEnvs.at(-1)?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
 
+        // Windows shared mode without a disk token ALSO reuses official Windows Credential Manager login!
+        const winSharedDir = path.join(root, "win-home", ".gemini", "antigravity-cli");
+        yield* fs.makeDirectory(winSharedDir, { recursive: true });
+        const winUsage = yield* makeAntigravityUsageProbe({
+          profileDirectory: path.join(root, "t3-win-profile"),
+          appDataDirectory: winSharedDir,
+          managesProfileConfig: false,
+          storageMode: "shared",
+          userHome: path.join(root, "win-home"),
+          authMethod: "oauth-personal",
+          environment: {},
+          executable: Effect.succeed({ executablePath: "C:\\agy\\agy.exe", version: "1.6.4" }),
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, mockSpawner),
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+        const winResult = yield* winUsage.probe;
+        expect(winResult.windows[0]?.usedPercent).toBeCloseTo(40, 5);
+        expect(yield* winUsage.accountEmail).toBe("keychain@example.com");
+        expect(seenEnvs.at(-1)?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+
         // macOS custom mode without a file token must NOT fall back to the host Keychain!
         const customMacDir = path.join(root, "custom-mac-dir", "antigravity-cli");
         yield* fs.makeDirectory(customMacDir, { recursive: true });

@@ -232,11 +232,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const token = yield* activeToken;
     const hasTokenFile =
       token !== undefined && (token !== unified || (yield* fs.exists(path.join(profile, token))));
-    // Isolated and custom stores must not fall through to the host macOS Keychain.
-    // Only shared mode (official `~/.gemini/antigravity-cli`) allows official Keychain sign-in.
-    const useMacOsKeychainFallback =
-      !hasTokenFile && allowsHostKeychainFallback && platform === "darwin";
-    if (!hasTokenFile && !useMacOsKeychainFallback) {
+    // Isolated and custom stores must not fall through to the host OS keyring.
+    // Shared mode (official `~/.gemini/antigravity-cli`) allows official OS keyring sign-in
+    // across Windows Credential Manager, macOS Keychain, and Linux Secret Service when no disk token exists.
+    const useHostKeyringFallback = !hasTokenFile && allowsHostKeychainFallback;
+    if (!hasTokenFile && !useHostKeyringFallback) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -267,16 +267,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
       stored = yield* tokenIdentity(copy);
     }
-    const effectiveHome = useMacOsKeychainFallback
-      ? (input.userHome ?? input.environment.HOME ?? usageHome)
-      : usageHome;
+    const effectiveHome =
+      useHostKeyringFallback && platform !== "win32"
+        ? (input.userHome ?? input.environment.HOME ?? usageHome)
+        : usageHome;
     const env = antigravityUsageEnvironment(
       platform,
       input.environment,
       effectiveHome,
       caBundlePath,
       {
-        useHostKeychain: useMacOsKeychainFallback,
+        useHostKeychain: useHostKeyringFallback,
       },
     );
     const args = ["--log-file", logFile, "usage", "--json"];
@@ -379,7 +380,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         return undefined;
       const token = yield* activeToken;
       if (token === undefined) {
-        return allowsHostKeychainFallback && platform === "darwin" && lastRead?.token === "keychain"
+        return allowsHostKeychainFallback && lastRead?.token === "keychain"
           ? lastRead.email
           : undefined;
       }
