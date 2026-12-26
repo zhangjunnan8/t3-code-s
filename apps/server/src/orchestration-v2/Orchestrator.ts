@@ -569,6 +569,17 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: DispatchCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  /** The same parent, side-chat and deletion locks as the built-in delete command. */
+  readonly withThreadDeletion?: <A, E, R>(
+    threadId: ThreadId,
+    use: (
+      sideChatIds: ReadonlyArray<ThreadId>,
+      dispatch: (
+        type: "thread.archive" | "thread.unarchive" | "thread.delete",
+        commandId: CommandId,
+      ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>,
+    ) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | OrchestratorV2Error, R>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -20368,7 +20379,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
-  // The caller holds the thread's own lock; this takes the locks of the threads the command cascades to.
+  // Callers already holding `command.threadId`'s lock (e.g. `closeThreadIfUnchanged`) lock only cascaded children.
   const dispatchCascade = (
     command: Extract<
       DispatchCommand,
@@ -20384,6 +20395,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cascadeIds.reduceRight(
           (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
           dispatchWithReceiptEffect(command, cascadeIds),
+        ),
+      ),
+    );
+
+  const withCascadeLocks = <A, E, R>(
+    threadId: ThreadId,
+    isDelete: boolean,
+    run: (cascadeIds: ReadonlyArray<ThreadId>) => Effect.Effect<A, E, R>,
+  ) =>
+    threadDispatch.withLock(
+      threadId,
+      (isDelete ? liveDeletionCascadeIds(threadId) : liveSideChatIds(threadId)).pipe(
+        Effect.flatMap((cascadeIds) =>
+          // reduceRight takes the first id's lock first, so ancestors lock before descendants.
+          cascadeIds.reduceRight(
+            (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
+            run(cascadeIds),
+          ),
         ),
       ),
     );
@@ -20439,7 +20468,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.archive" ||
       command.type === "thread.unarchive"
     ) {
-      const cascade = threadDispatch.withLock(command.threadId, dispatchCascade(command));
+      const cascade = withCascadeLocks(
+        command.threadId,
+        command.type === "thread.delete",
+        (cascadeIds) => dispatchWithReceiptEffect(command, cascadeIds),
+      );
       return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
@@ -21324,6 +21357,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    // oxlint-disable-next-line effecttsgo/effect-fn-opportunity -- Preserve the callback-specific result and error types on the locked operation.
+    withThreadDeletion: (threadId, use) =>
+      threadDispatch.withDeletionLock(
+        withCascadeLocks(threadId, true, (ids) =>
+          use(ids, (type, commandId) =>
+            dispatchWithReceiptEffect({ type, threadId, commandId }, ids),
+          ),
+        ),
+      ),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

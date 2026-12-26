@@ -1,5 +1,7 @@
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 checksum verifies Pi transcript backup integrity.
+import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import {
   trackAgentProcess,
@@ -33,6 +35,8 @@ import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import type { PiSettings } from "../settings.ts";
+import { piHome, piLaunchSessionDir, resolvePiSessionsDir } from "./usage.ts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -454,6 +458,99 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
     }),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
+    }),
+    nativeThreadDeletion: Effect.fn("PiAdapter.prepareNativeThreadDeletion")(function* ({
+      nativeId,
+      cwd,
+      backupDir,
+      onBackup,
+    }) {
+      const home = piHome(
+        options.environment,
+        yield* HostProcess.HomeDirectory,
+        yield* HostProcess.Platform,
+      );
+      const configured = piLaunchSessionDir(options.settings.launchArgs);
+      const root = configured
+        ? path.resolve(cwd, expandHomePath(configured, home))
+        : yield* resolvePiSessionsDir(options.environment, home).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
+      const inside = (dir: string, file: string) => {
+        const relative = path.relative(dir, file);
+        return (
+          relative !== "" &&
+          relative !== ".." &&
+          !relative.startsWith(".." + path.sep) &&
+          !path.isAbsolute(relative)
+        );
+      };
+      if (
+        !path.isAbsolute(nativeId) ||
+        path.extname(nativeId) !== ".jsonl" ||
+        !inside(root, nativeId)
+      ) {
+        return yield* protocolError("Pi 会话路径不在这个实例的会话目录中。");
+      }
+      const check = Effect.gen(function* () {
+        if (!(yield* fileSystem.exists(path.dirname(nativeId)))) return false;
+        const directory = yield* fileSystem.realPath(path.dirname(nativeId));
+        const realRoot = yield* fileSystem.realPath(root);
+        if (!inside(realRoot, path.join(directory, path.basename(nativeId)))) {
+          return yield* protocolError("Pi 会话路径指向其他目录。");
+        }
+        const entry = (yield* fileSystem.readDirectoryEntries(directory)).find(
+          (item) => item.name === path.basename(nativeId),
+        );
+        if (!entry) return false;
+        if (entry.type !== "File") return yield* protocolError("Pi 会话路径不是普通文件。");
+        const line = yield* fileSystem
+          .stream(nativeId)
+          .pipe(
+            Stream.decodeText(),
+            Stream.splitLines,
+            Stream.runHead,
+            Effect.map(Option.getOrUndefined),
+          );
+        const header = line && Option.getOrUndefined(decodeSessionLine(line));
+        if (
+          recordString(header, "type") !== "session" ||
+          !recordString(header, "id") ||
+          !recordString(header, "cwd")
+        ) {
+          return yield* protocolError("文件缺少有效的 Pi 会话头。");
+        }
+        return true;
+      });
+      const exists = yield* check;
+      if (exists && backupDir && onBackup) {
+        const realParentDir = yield* fileSystem
+          .realPath(path.dirname(nativeId))
+          .pipe(Effect.mapError((cause) => protocolError(String(cause), cause)));
+        const bytes = yield* fileSystem
+          .readFile(nativeId)
+          .pipe(Effect.mapError((cause) => protocolError(String(cause), cause)));
+        yield* fileSystem
+          .makeDirectory(backupDir, { recursive: true })
+          .pipe(Effect.mapError((cause) => protocolError(String(cause), cause)));
+        const backupPath = path.join(backupDir, path.basename(nativeId));
+        yield* fileSystem
+          .writeFile(backupPath, bytes)
+          .pipe(Effect.mapError((cause) => protocolError(String(cause), cause)));
+        yield* onBackup({
+          kind: "file-copy",
+          restorable: true,
+          originalPath: nativeId,
+          realParentDir,
+          backupPath,
+          sha256: NodeCrypto.hash("sha256", bytes),
+        });
+      }
+      return Effect.gen(function* () {
+        if (yield* check) yield* fileSystem.remove(nativeId);
+        if (yield* check) return yield* protocolError("Pi 会话文件仍然存在。");
+      });
     }),
     openSession: Effect.fn("PiAdapter.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterOpenSessionInput,

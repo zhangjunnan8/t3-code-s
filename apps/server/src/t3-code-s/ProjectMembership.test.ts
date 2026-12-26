@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Build an on-disk SQLite provider-home fixture with native temporary paths.
+// oxlint-disable effecttsgo/node-builtin-import -- Build an on-disk SQLite provider-home fixture with native temporary paths.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

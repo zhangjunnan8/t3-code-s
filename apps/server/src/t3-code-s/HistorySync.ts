@@ -5,16 +5,18 @@
  * Reads use Codex `thread/read`, which does not take the session's writer lock, so a sync never
  * blocks Codex. Writes hold the thread's command lock, like every other thread mutation.
  */
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   T3CodeSSyncError,
   type T3CodeSSyncThreadResult,
   type T3CodeSSyncThreadsInput,
   type T3CodeSSyncThreadsResult,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderThread,
-  type ProviderInstanceId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/rpc";
 import {
   comparablePath,
   localPath,

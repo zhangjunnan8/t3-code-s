@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This read-only adapter reads Codex desktop metadata beside its native SQLite catalog.
+// oxlint-disable effecttsgo/node-builtin-import -- This read-only adapter reads Codex desktop metadata beside its native SQLite catalog.
 // Read only the provider home that supplied this rollout, including when a host has several Codex instances.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

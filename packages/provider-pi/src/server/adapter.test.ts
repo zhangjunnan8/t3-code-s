@@ -52,7 +52,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
-import { PI_PROVIDER } from "./adapter.ts";
+import { makePiAdapter, PI_PROVIDER } from "./adapter.ts";
 import {
   FAKE_SESSION_FILE,
   type FakePi,
@@ -804,6 +804,68 @@ describe("PiAdapter", () => {
       assert.equal((yield* fake.takeRequest("prompt"))["message"], "Continue");
       assert.isEmpty(fake.requestsOf("switch_session"));
       assert.lengthOf(fake.requestsOf("set_model"), 1);
+    }),
+  );
+
+  piTest(
+    "deletes only the bound Pi transcript, records a verified backup, and rejects a project file or malformed transcript",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temp = yield* fs.makeTempDirectoryScoped();
+      const root = path.join(temp, "sessions");
+      const backupDir = path.join(temp, "backup");
+      yield* fs.makeDirectory(root);
+      const target = path.join(root, "first.jsonl");
+      const sibling = path.join(root, "second.jsonl");
+      const outside = path.join(temp, "project.jsonl");
+      for (const file of [target, sibling, outside]) {
+        yield* fs.writeFileString(
+          file,
+          '{"type":"session","id":"test-session","cwd":"test-project"}\n',
+        );
+      }
+      const { fake, thread } = yield* openPi();
+      const providerThread = thread.currentProviderThread();
+      const adapter = yield* makePiAdapter({
+        instanceId: PI_INSTANCE_ID,
+        settings: {
+          enabled: true,
+          binaryPath: "pi",
+          launchArgs: '--session-dir "' + root.replaceAll("\\", "/") + '"',
+          customModels: [],
+        },
+        environment: {},
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+      const prepare = adapter.nativeThreadDeletion;
+      assert.isFunction(prepare);
+      if (typeof prepare !== "function") return yield* Effect.die("Pi deletion missing");
+      const backups: Array<ProviderAdapter.NativeThreadBackupRecord> = [];
+      const op = (nativeId: string) =>
+        prepare({
+          nativeId,
+          cwd: temp,
+          runtimePolicy: { ...BASE_POLICY, cwd: temp },
+          providerThread,
+          backupDir,
+          onBackup: (record) =>
+            Effect.sync(() => {
+              backups.push(record);
+            }),
+        });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(op(outside))));
+      const remove = yield* op(target);
+      assert.lengthOf(backups, 1);
+      assert.equal(backups[0]?.kind, "file-copy");
+      assert.isTrue(yield* fs.exists(target));
+      yield* remove;
+      yield* yield* op(target);
+      assert.isFalse(yield* fs.exists(target));
+      assert.isTrue(yield* fs.exists(sibling));
+      assert.isTrue(yield* fs.exists(outside));
+      yield* fs.writeFileString(target, '{"user":"project"}\n');
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(op(target))));
+      assert.isTrue(yield* fs.exists(target));
     }),
   );
 

@@ -1679,7 +1679,7 @@ const sharesServerClaudeHome = Effect.fnUntraced(function* (
 });
 
 const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
-  readonly method: "forkSession" | "getSessionMessages" | "getSubagentMessages";
+  readonly method: "forkSession" | "getSessionMessages" | "getSubagentMessages" | "deleteSession";
   readonly sessionId: string;
   readonly options?:
     | ForkSessionOptions
@@ -7363,6 +7363,106 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const skills = runningTurnSkills.get(providerThreadId)?.skills;
       return Effect.succeed(
         skills !== undefined && planClaudeSkillDispatch(text, skills) !== undefined,
+      );
+    }),
+    nativeThreadDeletion: Effect.fn("ClaudeAdapter.prepareNativeThreadDeletion")(function* ({
+      nativeId,
+      backupDir,
+      onBackup,
+    }) {
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(nativeId)) {
+        return yield* Effect.fail("Claude 会话 ID 无效。");
+      }
+      if (backupDir && onBackup) {
+        const projectsDir = path.join(homePath, "projects");
+        if (yield* fileSystem.exists(projectsDir).pipe(Effect.orElseSucceed(() => false))) {
+          const entries = yield* fileSystem
+            .readDirectoryEntries(projectsDir)
+            .pipe(Effect.orElseSucceed(() => []));
+          const foundTranscripts: Array<{
+            readonly dirName: string;
+            readonly transcriptPath: string;
+            readonly hasExtraDir: boolean;
+          }> = [];
+          for (const entry of entries) {
+            if (entry.type === "SymbolicLink") {
+              return yield* Effect.fail("Claude 会话存储路径包含符号链接。");
+            }
+            if (entry.type !== "Directory") continue;
+            const projectDir = path.join(projectsDir, entry.name);
+            const children = yield* fileSystem
+              .readDirectoryEntries(projectDir)
+              .pipe(Effect.orElseSucceed(() => []));
+            const transcriptEntry = children.find((item) => item.name === `${nativeId}.jsonl`);
+            const subagentEntry = children.find((item) => item.name === nativeId);
+            if (
+              transcriptEntry?.type === "SymbolicLink" ||
+              subagentEntry?.type === "SymbolicLink"
+            ) {
+              return yield* Effect.fail("Claude 会话存储路径包含符号链接。");
+            }
+            if (transcriptEntry?.type === "File") {
+              foundTranscripts.push({
+                dirName: entry.name,
+                transcriptPath: path.join(projectDir, `${nativeId}.jsonl`),
+                hasExtraDir: subagentEntry?.type === "Directory",
+              });
+            } else if (subagentEntry) {
+              return yield* Effect.fail(
+                "Claude 会话存在重复记录或残留的子会话目录，请核对后重试。",
+              );
+            }
+          }
+          if (foundTranscripts.length > 1) {
+            return yield* Effect.fail("Claude 会话存在重复记录或残留的子会话目录，请核对后重试。");
+          }
+          const matched = foundTranscripts[0];
+          if (matched) {
+            const parentDir = path.dirname(matched.transcriptPath);
+            const realParentDir = yield* fileSystem
+              .realPath(parentDir)
+              .pipe(Effect.mapError((cause) => String(cause)));
+            const bytes = yield* fileSystem
+              .readFile(matched.transcriptPath)
+              .pipe(Effect.mapError((cause) => String(cause)));
+            yield* fileSystem
+              .makeDirectory(backupDir, { recursive: true })
+              .pipe(Effect.mapError((cause) => String(cause)));
+            const backupPath = path.join(backupDir, `${nativeId}.jsonl`);
+            yield* fileSystem
+              .writeFile(backupPath, bytes)
+              .pipe(Effect.mapError((cause) => String(cause)));
+            let extraDirectory:
+              | { readonly originalDir: string; readonly backupDir: string }
+              | undefined;
+            if (matched.hasExtraDir) {
+              const originalExtra = path.join(parentDir, nativeId);
+              const backupExtra = path.join(backupDir, nativeId);
+              yield* fileSystem
+                .copy(originalExtra, backupExtra)
+                .pipe(Effect.mapError((cause) => String(cause)));
+              extraDirectory = { originalDir: originalExtra, backupDir: backupExtra };
+            }
+            yield* onBackup({
+              kind: "file-copy",
+              restorable: true,
+              originalPath: matched.transcriptPath,
+              realParentDir,
+              backupPath,
+              sha256: NodeCrypto.hash("sha256", bytes),
+              ...(extraDirectory ? { extraDirectory } : {}),
+            });
+          }
+        }
+      }
+      return runClaudeWorker({
+        method: "deleteSession",
+        sessionId: nativeId,
+        environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: homePath },
+      }).pipe(
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.asVoid,
       );
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(

@@ -393,3 +393,94 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
     assert.deepStrictEqual(yield* withStatic.getCapabilities(), loadedCapabilities);
   }).pipe(Effect.scoped),
 );
+
+it.effect("resolves nativeThreadDeletion lazily across cold start and registry wrappers", () =>
+  Effect.gen(function* () {
+    let loadedSessionStyle = 0;
+    const sessionStyle = yield* makeLazyProviderAdapter({
+      instanceId: INSTANCE_ID,
+      driver: DRIVER,
+      getCapabilities: () => Effect.succeed(CAPABILITIES),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => Promise.resolve(),
+      create: () =>
+        Effect.sync(() => {
+          loadedSessionStyle += 1;
+          return ProviderAdapter.of({
+            instanceId: INSTANCE_ID,
+            driver: DRIVER,
+            getCapabilities: () => Effect.succeed(CAPABILITIES),
+            planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+            nativeThreadDeletion: "session",
+            openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
+          });
+        }),
+    });
+
+    // ProviderAdapterRegistry spreads adapter fields when wrapping openSession.
+    const wrappedSessionStyle = { ...sessionStyle };
+    assert.strictEqual(loadedSessionStyle, 0);
+    assert.isDefined(wrappedSessionStyle.resolveNativeThreadDeletion);
+    assert.strictEqual(yield* wrappedSessionStyle.resolveNativeThreadDeletion!(), "session");
+    assert.strictEqual(yield* wrappedSessionStyle.resolveNativeThreadDeletion!(), "session");
+    assert.strictEqual(loadedSessionStyle, 1);
+
+    const removed: Array<string> = [];
+    const fnStyle = yield* makeLazyProviderAdapter({
+      instanceId: ProviderInstanceId.make("pi-default"),
+      driver: ProviderDriverKind.make("pi"),
+      getCapabilities: () => Effect.succeed(CAPABILITIES),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => Promise.resolve(),
+      create: () =>
+        Effect.succeed(
+          ProviderAdapter.of({
+            instanceId: ProviderInstanceId.make("pi-default"),
+            driver: ProviderDriverKind.make("pi"),
+            getCapabilities: () => Effect.succeed(CAPABILITIES),
+            planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+            nativeThreadDeletion: ({ nativeId }) =>
+              Effect.succeed(
+                Effect.sync(() => {
+                  removed.push(nativeId);
+                }),
+              ),
+            openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
+          }),
+        ),
+    });
+
+    const resolvedFn = yield* { ...fnStyle }.resolveNativeThreadDeletion!();
+    assert.isFunction(resolvedFn);
+    if (typeof resolvedFn === "function") {
+      const action = yield* resolvedFn({
+        nativeId: "native-pi-1",
+        cwd: "/tmp",
+        providerThread: {} as never,
+        runtimePolicy: OPEN_INPUT.runtimePolicy,
+      });
+      assert.deepStrictEqual(removed, []);
+      yield* action;
+      assert.deepStrictEqual(removed, ["native-pi-1"]);
+    }
+
+    const unsupported = yield* makeLazyProviderAdapter({
+      instanceId: ProviderInstanceId.make("copilot-default"),
+      driver: ProviderDriverKind.make("copilot"),
+      getCapabilities: () => Effect.succeed(CAPABILITIES),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => Promise.resolve(),
+      create: () =>
+        Effect.succeed(
+          ProviderAdapter.of({
+            instanceId: ProviderInstanceId.make("copilot-default"),
+            driver: ProviderDriverKind.make("copilot"),
+            getCapabilities: () => Effect.succeed(CAPABILITIES),
+            planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+            openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
+          }),
+        ),
+    });
+    assert.isUndefined(yield* unsupported.resolveNativeThreadDeletion!());
+  }).pipe(Effect.scoped),
+);

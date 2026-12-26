@@ -1119,6 +1119,19 @@ export interface ProviderAdapterSessionRuntime {
   readonly readThreadSnapshot: (
     input: ProviderAdapterReadThreadSnapshotInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;
+  /**
+   * T3 Code S: permanently remove the native thread from the provider's own storage, so the
+   * provider's clients can no longer show or resume it. Absent when the provider cannot.
+   */
+  readonly prepareNativeThreadDeletion?: (input: {
+    readonly ownedNativeIds: ReadonlySet<string>;
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly backupDir?: string;
+    readonly onBackup?: (record: NativeThreadBackupRecord) => Effect.Effect<void>;
+  }) => Effect.Effect<Effect.Effect<void, Error | string>, Error | string>;
+  readonly deleteNativeThread?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   readonly uploadFeedback?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly reason?: string;
@@ -1135,11 +1148,46 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
 }
 
+export type NativeThreadBackupRecord =
+  | {
+      readonly kind: "file-copy";
+      readonly restorable: true;
+      readonly originalPath: string;
+      readonly realParentDir: string;
+      readonly backupPath: string;
+      readonly sha256: string;
+      readonly extraDirectory?: {
+        readonly originalDir: string;
+        readonly backupDir: string;
+      };
+    }
+  | {
+      readonly kind: "snapshot";
+      readonly restorable: false;
+      readonly backupPath: string;
+    };
+
 export interface ViewedIdlePolicy {
   readonly timeoutMs: number;
   /** Completes when keeping this session warm would reuse stale state. */
   readonly invalidated: Effect.Effect<void>;
 }
+
+export interface NativeThreadDeletionInput {
+  readonly nativeId: string;
+  readonly cwd: string;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly runtimePolicy: ProviderAdapterRuntimePolicy;
+  readonly backupDir?: string;
+  readonly onBackup?: (record: NativeThreadBackupRecord) => Effect.Effect<void>;
+  readonly alreadyVerifiedDeleted?: boolean;
+}
+
+export type NativeThreadDeletionCapability =
+  | "session"
+  | ((
+      input: NativeThreadDeletionInput,
+    ) => Effect.Effect<Effect.Effect<void, Error | string>, Error | string, Scope.Scope>);
 
 export class ProviderAdapter extends Context.Service<
   ProviderAdapter,
@@ -1182,6 +1230,14 @@ export class ProviderAdapter extends Context.Service<
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /** Prepare deletion without creating or resuming a conversation. The caller checks every
+     * binding before running any returned operation. Session-based adapters open transport only. */
+    readonly nativeThreadDeletion?: NativeThreadDeletionCapability;
+    /** Load a lazy provider adapter on demand to inspect its `nativeThreadDeletion` capability. */
+    readonly resolveNativeThreadDeletion?: () => Effect.Effect<
+      NativeThreadDeletionCapability | undefined,
+      ProviderAdapterError
+    >;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;

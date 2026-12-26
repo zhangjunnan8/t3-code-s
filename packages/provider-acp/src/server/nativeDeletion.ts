@@ -15,6 +15,7 @@ export const prepareAcpNativeDeletion = Effect.fn("ACP.prepareNativeDeletion")(f
     >;
     readonly cliRemove?: (id: string) => Effect.Effect<void, Error | string>;
   },
+  options?: { readonly alreadyVerifiedDeleted?: boolean },
 ) {
   if (!caps?.delete && !(caps?.list && api.cliRemove))
     return yield* Effect.fail(`此 CLI（${driver}）未提供可验证的原生删除接口。`);
@@ -49,7 +50,9 @@ export const prepareAcpNativeDeletion = Effect.fn("ACP.prepareNativeDeletion")(f
     } else if (api.cliRemove) {
       if (!/^[a-z0-9][a-z0-9_-]{5,127}$/i.test(nativeId))
         return yield* Effect.fail("CLI 会话 ID 无效。");
-      yield* api.cliRemove(nativeId);
+      if (!(options?.alreadyVerifiedDeleted && caps?.list && !(yield* listed))) {
+        yield* api.cliRemove(nativeId);
+      }
     }
     if (caps?.list && (yield* listed)) return yield* Effect.fail("CLI 仍然列出这个会话。");
   });

@@ -1,3 +1,4 @@
+import { prepareAntigravityDeletion } from "../acp/AntigravityNativeDeletion.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -1229,7 +1230,7 @@ export const AntigravityDriver: ProviderDriver<
         { makeAcpNativeLoggerFactory },
       ]) {
         const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-        return yield* makeAntigravityAdapter({
+        const acpAdapter = yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
           environment: processEnvironment,
@@ -1259,6 +1260,60 @@ export const AntigravityDriver: ProviderDriver<
               threadId,
             }),
         });
+        return {
+          ...acpAdapter,
+          nativeThreadDeletion: Effect.fn("AntigravityDriver.prepareNativeThreadDeletion")(
+            function* ({ nativeId, cwd, backupDir, onBackup }) {
+              const { spawn, executable } = yield* prepareSpawn(cwd, processEnvironment);
+              const platform = yield* HostProcess.Platform;
+              const onFailure = (cause: unknown) =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "session",
+                  detail: cause instanceof Error ? cause.message : "Antigravity 会话操作失败。",
+                  cause,
+                });
+              const remove = yield* Effect.tryPromise({
+                try: () =>
+                  prepareAntigravityDeletion({
+                    executable: executable.executablePath,
+                    platform,
+                    profile: profileDirectory,
+                    environment: spawn.env ?? processEnvironment,
+                    id: nativeId,
+                    cwd,
+                  }),
+                catch: onFailure,
+              });
+              if (backupDir && onBackup) {
+                const store = path.resolve(profileDirectory, "antigravity-acp");
+                let copied = false;
+                for (const rel of [
+                  path.join("conversations", `${nativeId}.pb`),
+                  path.join("conversations", `${nativeId}.db`),
+                  path.join("conversations", `${nativeId}.db-wal`),
+                  path.join("conversations", `${nativeId}.db-shm`),
+                  path.join("implicit", `${nativeId}.pb`),
+                  path.join("brain", nativeId),
+                ]) {
+                  const src = path.join(store, rel);
+                  if (yield* fileSystem.exists(src).pipe(Effect.orElseSucceed(() => false))) {
+                    const dst = path.join(backupDir, rel);
+                    yield* fileSystem
+                      .makeDirectory(path.dirname(dst), { recursive: true })
+                      .pipe(Effect.mapError(onFailure));
+                    yield* fileSystem.copy(src, dst).pipe(Effect.mapError(onFailure));
+                    copied = true;
+                  }
+                }
+                if (copied) {
+                  yield* onBackup({ kind: "snapshot", restorable: false, backupPath: backupDir });
+                }
+              }
+              return Effect.tryPromise({ try: remove, catch: onFailure });
+            },
+          ),
+        } satisfies typeof acpAdapter;
       }),
     });
     const textGeneration = yield* makeLazyProviderTextGeneration({

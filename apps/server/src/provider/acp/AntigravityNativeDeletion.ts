@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The native CLI needs an exact per-call home and a Windows directory junction.
+// oxlint-disable effecttsgo/node-builtin-import -- The native CLI needs an exact per-call home and a Windows directory junction.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

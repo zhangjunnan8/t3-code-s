@@ -94,6 +94,8 @@ export const T3CodeSPurgedNativeThread = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   nativeThreadId: Schema.String,
   deleted: Schema.Boolean,
+  restored: Schema.optional(Schema.Boolean),
+  backupSaved: Schema.optional(Schema.Boolean),
   detail: Schema.optional(Schema.String),
 });
 export type T3CodeSPurgedNativeThread = typeof T3CodeSPurgedNativeThread.Type;
@@ -104,6 +106,7 @@ export const T3CodeSPurgeThreadResult = Schema.Struct({
   status: Schema.Literals(["purged", "native_failed", "cleanup_pending"]),
   t3Deleted: Schema.Boolean,
   native: Schema.Array(T3CodeSPurgedNativeThread),
+  backupPath: Schema.optional(Schema.String),
 });
 export type T3CodeSPurgeThreadResult = typeof T3CodeSPurgeThreadResult.Type;
 

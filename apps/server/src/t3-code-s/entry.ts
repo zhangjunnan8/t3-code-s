@@ -10,7 +10,7 @@ import {
   type T3CodeSSyncThreadInput,
   type T3CodeSSyncThreadsInput,
   WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -19,7 +19,7 @@ import * as ThreadPurge from "./ThreadPurge.ts";
 
 const UNAVAILABLE = "This server was built without T3 Code S session tools.";
 
-/** Handlers to spread into `ServerWsRpcGroup.of({...})`. */
+/** Handlers to spread into `RemainingWsRpcGroup.of({...})`. */
 export const makeWsHandlers = Effect.gen(function* () {
   const sync = yield* Effect.serviceOption(HistorySync.T3CodeSHistorySync);
   const purge = yield* Effect.serviceOption(ThreadPurge.T3CodeSThreadPurge);
@@ -45,8 +45,18 @@ export const makeWsHandlers = Effect.gen(function* () {
   } as const;
 });
 
-/** Startup: pick up turns added to Codex sessions while this server was not running. */
+/** Startup: recover any mid-exit purge journals, then pick up external Codex turns. */
 export const startupHistorySync = Effect.gen(function* () {
+  const purge = yield* Effect.serviceOption(ThreadPurge.T3CodeSThreadPurge);
+  if (Option.isSome(purge) && purge.value.recoverInterruptedPurges) {
+    yield* purge.value.recoverInterruptedPurges.pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("T3 Code S interrupted purge recovery failed", {
+          detail: String(error),
+        }),
+      ),
+    );
+  }
   const sync = yield* Effect.serviceOption(HistorySync.T3CodeSHistorySync);
   if (Option.isNone(sync)) return;
   yield* sync.value.syncThreads({}).pipe(

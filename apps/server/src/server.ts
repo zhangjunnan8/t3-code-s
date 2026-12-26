@@ -85,7 +85,7 @@ import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
-import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import * as T3sNoopAnalytics from "./telemetry/T3sNoopAnalytics.ts";
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -1001,12 +1001,8 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
       HealthTelemetry.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
     ).pipe(
       Layer.provideMerge(
-        // The secret store lets analytics read the linked account again after an opt-in.
-        AnalyticsService.layer.pipe(
-          Layer.provide(ManagedPolicy.layer),
-          Layer.provide(layerServerSettings),
-          Layer.provide(ServerSecretStore.layer),
-        ),
+        // T3 Code S provides a noop analytics layer so official telemetry can never be enabled.
+        T3sNoopAnalytics.layer,
       ),
     ),
   ),

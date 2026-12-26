@@ -140,6 +140,17 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
       return yield* adapter.getCapabilities();
     }),
     planSelectionTransition: options.planSelectionTransition,
+    resolveNativeThreadDeletion: Effect.fn("ProviderAdapter.lazyResolveNativeThreadDeletion")(
+      function* () {
+        if (loaded !== undefined) return loaded.nativeThreadDeletion;
+        const adapter = yield* Cache.get(cache, "adapter").pipe(
+          Effect.mapError(
+            (cause) => new ProviderAdapterCapabilitiesError({ driver: options.driver, cause }),
+          ),
+        );
+        return adapter.nativeThreadDeletion;
+      },
+    ),
     ...(options.hasNeedsOwnTurn
       ? {
           needsOwnTurn: (input) =>

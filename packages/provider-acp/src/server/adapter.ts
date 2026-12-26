@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
+import { prepareAcpNativeDeletion } from "./nativeDeletion.ts";
 import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
@@ -1010,6 +1011,12 @@ export type AcpSubagentTranscriptEntry = (
 };
 
 export interface AcpAdapterOptions {
+  /** Some CLIs only implement deletion on their command line. The ACP list verifies the result. */
+  readonly deleteCliSession?: (
+    id: string,
+    cwd: string,
+  ) => Effect.Effect<void, Error | string, ChildProcessSpawner.ChildProcessSpawner>;
+
   readonly instanceId: ProviderInstanceId;
   readonly flavor: AcpAdapterFlavor;
   readonly selfInvocation: SelfInvocation;
@@ -2814,6 +2821,51 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
     }),
     planSelectionTransition: Effect.fn("AcpAdapter.planSelectionTransition")(function (input) {
       return Effect.succeed(acpSelectionTransition(input));
+    }),
+    nativeThreadDeletion: Effect.fn("AcpAdapter.prepareNativeThreadDeletion")(function* ({
+      nativeId,
+      cwd,
+      runtimePolicy,
+      alreadyVerifiedDeleted,
+    }) {
+      const runtime = yield* flavor
+        .makeRuntime({
+          cwd,
+          runtimePolicy,
+          mcpServers: [],
+          clientCapabilities: {},
+          clientInfo: { name: "t3-code", version: "0.0.0" },
+          protocolLogging: { logIncoming: false, logOutgoing: false, logger: () => Effect.void },
+          onTermination: () => Effect.void,
+        })
+        .pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+          Effect.provideService(AgentScope, agentScope),
+        );
+      const caps = (yield* runtime.initialize()).agentCapabilities?.sessionCapabilities;
+      const cliDelete = options.deleteCliSession;
+      return yield* prepareAcpNativeDeletion(
+        driver,
+        nativeId,
+        caps,
+        {
+          list: (cursor) => runtime.listSessions(cursor),
+          remove: (id) => runtime.deleteSession(id).pipe(Effect.asVoid),
+          ...(cliDelete
+            ? {
+                cliRemove: (id: string) =>
+                  cliDelete(id, cwd).pipe(
+                    Effect.provideService(
+                      ChildProcessSpawner.ChildProcessSpawner,
+                      childProcessSpawner,
+                    ),
+                  ),
+              }
+            : {}),
+        },
+        alreadyVerifiedDeleted === undefined ? undefined : { alreadyVerifiedDeleted },
+      );
     }),
     openSession: Effect.fn("AcpAdapter.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterOpenSessionInput) {

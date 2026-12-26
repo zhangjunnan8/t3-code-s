@@ -1,26 +1,46 @@
 /** Permanently remove the bound provider sessions before deleting their T3 conversation. */
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
   T3CodeSPurgeError,
   type T3CodeSPurgeThreadInput,
   type T3CodeSPurgeThreadResult,
   type T3CodeSPurgedNativeThread,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/rpc";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type { NativeThreadBackupRecord } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import * as Schema from "effect/Schema";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DELETED_THREAD_TITLE } from "../orchestration-v2/ProjectionMaintenance.ts";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-
+import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { DELETED_THREAD_TITLE } from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import {
+  isOriginalFileStillIntact,
+  nowIso,
+  type PurgeJournal,
+  type PurgeJournalItem,
+  PurgeJournalRoot,
+  purgeJournalFolderName,
+  readPurgeJournalAt,
+  removePurgeJournalDir,
+  restoreFileCopyBackup,
+  writePurgeJournalAt,
+  writeSnapshotJson,
+} from "./PurgeJournal.ts";
 
 const isPurgeError = Schema.is(T3CodeSPurgeError);
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -36,6 +56,9 @@ const describe = (cause: unknown): string => {
   return String(cause);
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 interface NativeTarget {
   readonly thread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -44,20 +67,72 @@ interface NativeTarget {
   readonly modelSelection: OrchestrationV2AppThread["modelSelection"];
 }
 
+export interface PurgeRecoverySummary {
+  readonly threadId: ThreadId;
+  readonly phase: PurgeJournal["phase"];
+  readonly fullyRestored: boolean;
+  readonly restoredBindings: number;
+  readonly unrecoverableBindings: number;
+  readonly unarchived: boolean;
+}
+
+const bindingKey = (providerInstanceId: string, nativeThreadId: string) =>
+  `${providerInstanceId}\0${nativeThreadId}`;
+
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const sql = yield* SqlClient.SqlClient;
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const fsOption = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const pathOption = yield* Effect.serviceOption(Path.Path);
+  const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+
+  const resolveJournalRoot = Effect.gen(function* () {
+    const explicit = yield* PurgeJournalRoot;
+    if (explicit !== undefined) return explicit;
+    if (Option.isSome(serverConfigOption) && Option.isSome(pathOption)) {
+      return pathOption.value.join(serverConfigOption.value.stateDir, "t3-code-s-purge");
+    }
+    return undefined;
+  });
+
+  const journalPathsFor = Effect.fn("T3CodeSThreadPurge.journalPathsFor")(function* (
+    threadId: ThreadId,
+  ) {
+    const root = yield* resolveJournalRoot;
+    if (root === undefined || Option.isNone(fsOption) || Option.isNone(pathOption)) {
+      return undefined;
+    }
+    const path = pathOption.value;
+    const dir = path.join(root, purgeJournalFolderName(threadId));
+    return {
+      fs: fsOption.value,
+      path,
+      root,
+      dir,
+      journalFile: path.join(dir, "journal.json"),
+      t3SnapshotPath: path.join(dir, "t3-thread-backup.json"),
+      backupsDir: path.join(dir, "backups"),
+    };
+  });
 
   const prepare = Effect.fn("T3CodeSThreadPurge.prepare")(function* (
     target: NativeTarget,
     ownedNativeIds: ReadonlySet<string>,
+    options?: {
+      readonly backupDir?: string;
+      readonly onBackup?: (record: NativeThreadBackupRecord) => Effect.Effect<void>;
+      readonly alreadyVerifiedDeleted?: boolean;
+    },
   ) {
     const instanceId = target.providerThread.providerInstanceId;
     const adapter = yield* registry.get(instanceId);
-    if (adapter.driver !== target.providerThread.driver || !adapter.nativeThreadDeletion) {
+    const nativeDeletion = adapter.resolveNativeThreadDeletion
+      ? yield* adapter.resolveNativeThreadDeletion()
+      : adapter.nativeThreadDeletion;
+    if (adapter.driver !== target.providerThread.driver || !nativeDeletion) {
       return yield* Effect.fail(`此 CLI（${instanceId}）未提供可验证的原生会话删除方式。`);
     }
     const runtimePolicy = {
@@ -65,12 +140,17 @@ const make = Effect.gen(function* () {
       interactionMode: target.thread.interactionMode,
       cwd: target.cwd,
     };
-    if (adapter.nativeThreadDeletion !== "session") {
-      return yield* adapter.nativeThreadDeletion({
+    if (nativeDeletion !== "session") {
+      return yield* nativeDeletion({
         providerThread: target.providerThread,
         nativeId: target.nativeThreadId,
         cwd: target.cwd,
         runtimePolicy,
+        ...(options?.backupDir === undefined ? {} : { backupDir: options.backupDir }),
+        ...(options?.onBackup === undefined ? {} : { onBackup: options.onBackup }),
+        ...(options?.alreadyVerifiedDeleted === undefined
+          ? {}
+          : { alreadyVerifiedDeleted: options.alreadyVerifiedDeleted }),
       });
     }
     const providerSessionId = yield* idAllocator.allocate.providerSession({
@@ -84,14 +164,52 @@ const make = Effect.gen(function* () {
       runtimePolicy,
       initialNativeThreadId: target.nativeThreadId,
     });
+    if (
+      options?.backupDir &&
+      options.onBackup &&
+      !options.alreadyVerifiedDeleted &&
+      Option.isSome(fsOption) &&
+      Option.isSome(pathOption)
+    ) {
+      const fs = fsOption.value;
+      const path = pathOption.value;
+      const backupDir = options.backupDir;
+      const snapshot = yield* session
+        .readThreadSnapshot({ providerThread: target.providerThread })
+        .pipe(Effect.timeout("30 seconds"), Effect.option);
+      if (Option.isSome(snapshot)) {
+        yield* writeSnapshotJson(
+          path.join(backupDir, "session-snapshot.json"),
+          snapshot.value,
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        );
+        const rawPayload = snapshot.value.providerPayload;
+        const rolloutPath =
+          isRecord(rawPayload) && typeof rawPayload.path === "string" ? rawPayload.path : undefined;
+        if (rolloutPath && path.isAbsolute(rolloutPath)) {
+          const exists = yield* fs.exists(rolloutPath).pipe(Effect.orElseSucceed(() => false));
+          if (exists) {
+            yield* fs
+              .copy(rolloutPath, path.join(backupDir, path.basename(rolloutPath)))
+              .pipe(Effect.ignore);
+          }
+        }
+        yield* options.onBackup({ kind: "snapshot", restorable: false, backupPath: backupDir });
+      }
+    }
     if (session.prepareNativeThreadDeletion) {
       return yield* session.prepareNativeThreadDeletion({
         providerThread: target.providerThread,
         ownedNativeIds,
+        ...(options?.backupDir === undefined ? {} : { backupDir: options.backupDir }),
+        ...(options?.onBackup === undefined ? {} : { onBackup: options.onBackup }),
       });
     }
-    if (!session.deleteNativeThread)
+    if (!session.deleteNativeThread) {
       return yield* Effect.fail(`此 CLI（${instanceId}）无法删除原生会话。`);
+    }
     const remove = session.deleteNativeThread({ providerThread: target.providerThread });
     return Effect.gen(function* () {
       for (let attempt = 1; ; attempt++) {
@@ -110,18 +228,99 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const recoverJournalItems = Effect.fn("T3CodeSThreadPurge.recoverJournalItems")(function* (
+    items: ReadonlyArray<PurgeJournalItem>,
+    paths: NonNullable<Effect.Success<ReturnType<typeof journalPathsFor>>> | undefined,
+  ) {
+    const stamp = yield* nowIso;
+    const next: Array<PurgeJournalItem> = [];
+    let restoredBindings = 0;
+    let unrecoverableBindings = 0;
+
+    for (const item of items) {
+      if (
+        item.status !== "deleted" &&
+        item.status !== "deleting" &&
+        item.status !== "interrupted"
+      ) {
+        next.push(item);
+        continue;
+      }
+      if (paths && item.backup?.kind === "file-copy" && item.backup.restorable) {
+        const intact = yield* isOriginalFileStillIntact(item.backup).pipe(
+          Effect.provideService(FileSystem.FileSystem, paths.fs),
+          Effect.provideService(Path.Path, paths.path),
+        );
+        if (intact) {
+          next.push({ ...item, status: "pending", updatedAt: stamp });
+          continue;
+        }
+        const restored = yield* restoreFileCopyBackup(item.backup).pipe(
+          Effect.provideService(FileSystem.FileSystem, paths.fs),
+          Effect.provideService(Path.Path, paths.path),
+        );
+        if (restored) {
+          restoredBindings += 1;
+          next.push({ ...item, status: "restored", updatedAt: stamp });
+          continue;
+        }
+      }
+      unrecoverableBindings += 1;
+      next.push({
+        ...item,
+        status: item.status === "deleted" ? "deleted" : "interrupted",
+        updatedAt: stamp,
+      });
+    }
+
+    return { items: next, restoredBindings, unrecoverableBindings };
+  });
+
   const removeBindings = Effect.fn("T3CodeSThreadPurge.removeBindings")(function* (
     targets: ReadonlyArray<NativeTarget>,
+    journalContext: {
+      readonly paths: NonNullable<Effect.Success<ReturnType<typeof journalPathsFor>>> | undefined;
+      readonly journal: PurgeJournal;
+      readonly hadPriorDeletes: boolean;
+    },
   ) {
-    const result: T3CodeSPurgedNativeThread[] = targets.map(
-      ({ providerThread, nativeThreadId }) => ({
-        providerInstanceId: providerThread.providerInstanceId,
-        nativeThreadId,
-        deleted: false,
-      }),
-    );
+    const { paths, hadPriorDeletes } = journalContext;
+    let currentJournal = journalContext.journal;
+
+    const persistJournal = Effect.fn("T3CodeSThreadPurge.persistJournal")(function* (
+      patch: Partial<PurgeJournal>,
+    ) {
+      const stamp = yield* nowIso;
+      currentJournal = { ...currentJournal, ...patch, updatedAt: stamp };
+      if (paths) {
+        yield* writePurgeJournalAt(paths.journalFile, currentJournal).pipe(
+          Effect.provideService(FileSystem.FileSystem, paths.fs),
+          Effect.provideService(Path.Path, paths.path),
+        );
+      }
+    });
+
+    const toNativeResults = (
+      items: ReadonlyArray<PurgeJournalItem>,
+      failedDetailOverride?: { readonly index: number; readonly detail: string },
+    ): T3CodeSPurgedNativeThread[] =>
+      items.map((item, idx) => ({
+        providerInstanceId: item.providerInstanceId,
+        nativeThreadId: item.nativeThreadId,
+        deleted: item.status === "deleted",
+        ...(item.status === "restored" ? { restored: true } : {}),
+        ...(item.backup !== undefined ? { backupSaved: true } : {}),
+        ...(failedDetailOverride && failedDetailOverride.index === idx
+          ? { detail: failedDetailOverride.detail }
+          : item.detail !== undefined
+            ? { detail: item.detail }
+            : {}),
+      }));
+
     const actions: Array<Effect.Effect<void, Error | string>> = [];
     for (const [index, target] of targets.entries()) {
+      const existingItem = currentJournal.items[index]!;
+      const alreadyVerifiedDeleted = existingItem.status === "deleted";
       const ownedNativeIds = new Set(
         targets
           .filter(
@@ -130,25 +329,247 @@ const make = Effect.gen(function* () {
           )
           .map((other) => other.nativeThreadId),
       );
-      const prepared = yield* prepare(target, ownedNativeIds).pipe(
-        Effect.timeout("2 minutes"),
-        Effect.result,
-      );
+      const itemBackupDir = paths ? paths.path.join(paths.backupsDir, String(index)) : undefined;
+      let recordedBackup: NativeThreadBackupRecord | undefined = existingItem.backup;
+
+      const prepared = yield* prepare(target, ownedNativeIds, {
+        ...(itemBackupDir === undefined ? {} : { backupDir: itemBackupDir }),
+        alreadyVerifiedDeleted,
+        onBackup: Effect.fn("T3CodeSThreadPurge.onBackup")(function* (
+          record: NativeThreadBackupRecord,
+        ) {
+          recordedBackup = record;
+          const stamp = yield* nowIso;
+          const items = currentJournal.items.slice();
+          items[index] = { ...items[index]!, backup: record, updatedAt: stamp };
+          yield* persistJournal({ items });
+        }),
+      }).pipe(Effect.timeout("2 minutes"), Effect.result);
+
       if (prepared._tag === "Failure") {
-        result[index] = { ...result[index]!, detail: describe(prepared.failure) };
-        return result;
+        const rawDetail = describe(prepared.failure);
+        const stamp = yield* nowIso;
+        const items = currentJournal.items.slice();
+        items[index] = {
+          ...items[index]!,
+          ...(recordedBackup === undefined ? {} : { backup: recordedBackup }),
+          status: "failed",
+          detail: rawDetail,
+          updatedAt: stamp,
+        };
+        const stillDeleted = items.filter((item) => item.status === "deleted").length;
+        const detail =
+          stillDeleted > 0
+            ? `${rawDetail}（已保留 T3 对话${paths ? "及删除前备份" : ""}；前次已有 ${stillDeleted} 个 CLI 会话删除且无法自动回滚，修复失败项后可重试继续清理）`
+            : rawDetail;
+        yield* persistJournal({
+          phase: stillDeleted > 0 ? "partial_failure" : "restored",
+          items,
+        });
+        return {
+          native: toNativeResults(items, { index, detail }),
+          stillDeleted,
+          hadPriorDeletes,
+        };
       }
       actions.push(prepared.success);
     }
-    for (const [index, action] of actions.entries()) {
-      const outcome = yield* action.pipe(Effect.timeout("2 minutes"), Effect.result);
-      result[index] =
-        outcome._tag === "Success"
-          ? { ...result[index]!, deleted: true }
-          : { ...result[index]!, detail: describe(outcome.failure) };
-      if (outcome._tag === "Failure") break;
+
+    yield* persistJournal({ phase: "deleting" });
+
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        for (const [index, action] of actions.entries()) {
+          const itemBefore = currentJournal.items[index]!;
+          const deletingStamp = yield* nowIso;
+          const itemsBefore = currentJournal.items.slice();
+          itemsBefore[index] = {
+            ...itemBefore,
+            status: itemBefore.status === "deleted" ? "deleted" : "deleting",
+            updatedAt: deletingStamp,
+          };
+          yield* persistJournal({ items: itemsBefore });
+
+          const outcomeExit = yield* Effect.exit(restore(action.pipe(Effect.timeout("2 minutes"))));
+
+          if (Exit.isSuccess(outcomeExit)) {
+            const doneStamp = yield* nowIso;
+            const itemsAfter = currentJournal.items.slice();
+            const { detail: _clearedDetail, ...restItem } = itemsAfter[index]!;
+            itemsAfter[index] = {
+              ...restItem,
+              status: "deleted",
+              updatedAt: doneStamp,
+            };
+            yield* persistJournal({ items: itemsAfter });
+            continue;
+          }
+
+          if (Cause.hasInterruptsOnly(outcomeExit.cause)) {
+            const recovered = yield* recoverJournalItems(currentJournal.items, paths);
+            const phase: PurgeJournal["phase"] =
+              recovered.unrecoverableBindings === 0 ? "restored" : "interrupted";
+            yield* persistJournal({ phase, items: recovered.items });
+            return yield* Effect.failCause(outcomeExit.cause);
+          }
+
+          const failureCause = Option.getOrElse(Exit.findErrorOption(outcomeExit), () =>
+            Cause.squash(outcomeExit.cause),
+          );
+          const rawDetail = describe(failureCause);
+          const failedStamp = yield* nowIso;
+          const failedItems = currentJournal.items.slice();
+          failedItems[index] = {
+            ...failedItems[index]!,
+            status: "failed",
+            detail: rawDetail,
+            updatedAt: failedStamp,
+          };
+          const recovered = yield* recoverJournalItems(failedItems, paths);
+          const stillDeleted = recovered.items.filter((item) => item.status === "deleted").length;
+          const hasAnyBackup = recovered.items.some((item) => item.backup !== undefined);
+          const detail =
+            stillDeleted > 0
+              ? `${rawDetail}（已保留 T3 对话${hasAnyBackup ? "及删除前备份" : ""}；${stillDeleted} 个已删 CLI 会话无法自动回滚，修复失败项后可重试继续清理）`
+              : recovered.restoredBindings > 0
+                ? `${rawDetail}（已从删除前备份恢复 ${recovered.restoredBindings} 个本地 CLI 会话并保留 T3 对话）`
+                : rawDetail;
+          const finalItems = recovered.items.slice();
+          finalItems[index] = { ...finalItems[index]!, detail };
+          yield* persistJournal({
+            phase: stillDeleted > 0 ? "partial_failure" : "restored",
+            items: finalItems,
+          });
+          return {
+            native: toNativeResults(finalItems, { index, detail }),
+            stillDeleted,
+            hadPriorDeletes,
+          };
+        }
+
+        return {
+          native: toNativeResults(currentJournal.items),
+          stillDeleted: currentJournal.items.filter((item) => item.status === "deleted").length,
+          hadPriorDeletes,
+        };
+      }),
+    );
+  });
+
+  const getPurgeJournal = Effect.fn("T3CodeSThreadPurge.getPurgeJournal")(function* (
+    threadId: ThreadId,
+  ) {
+    const paths = yield* journalPathsFor(threadId);
+    if (!paths) return undefined;
+    return yield* readPurgeJournalAt(paths.journalFile).pipe(
+      Effect.provideService(FileSystem.FileSystem, paths.fs),
+    );
+  });
+
+  const restorePurgeBackup = Effect.fn("T3CodeSThreadPurge.restorePurgeBackup")(function* (
+    threadId: ThreadId,
+  ) {
+    const paths = yield* journalPathsFor(threadId);
+    if (!paths) return undefined;
+    const existing = yield* readPurgeJournalAt(paths.journalFile).pipe(
+      Effect.provideService(FileSystem.FileSystem, paths.fs),
+    );
+    if (!existing) return undefined;
+
+    const runRestore = Effect.fn("T3CodeSThreadPurge.runRestore")(function* (
+      commit?: (
+        type: "thread.archive" | "thread.unarchive" | "thread.delete",
+        commandId: CommandId,
+      ) => Effect.Effect<
+        Orchestrator.OrchestratorV2DispatchResult,
+        Orchestrator.OrchestratorV2Error
+      >,
+    ) {
+      const records = yield* orchestrator.getThreadRecords(threadId, []).pipe(Effect.option);
+      if (Option.isNone(records) || records.value.thread.deletedAt !== null) {
+        yield* removePurgeJournalDir(paths.dir).pipe(
+          Effect.provideService(FileSystem.FileSystem, paths.fs),
+        );
+        return undefined;
+      }
+      const recovered = yield* recoverJournalItems(existing.items, paths);
+      let unarchived = false;
+      if (
+        commit &&
+        existing.archivedByPurge &&
+        !existing.wasArchivedBeforePurge &&
+        records.value.thread.archivedAt !== null
+      ) {
+        const eventId = yield* idAllocator.allocate.event({ threadId });
+        yield* commit("thread.unarchive", CommandId.make(`homecluster-purge:${eventId}`)).pipe(
+          Effect.ignore,
+        );
+        unarchived = true;
+      }
+      const fullyRestored = recovered.unrecoverableBindings === 0;
+      const phase: PurgeJournal["phase"] = fullyRestored
+        ? "restored"
+        : existing.phase === "partial_failure"
+          ? "partial_failure"
+          : "interrupted";
+      const updatedAt = yield* nowIso;
+      const nextJournal: PurgeJournal = {
+        ...existing,
+        phase,
+        archivedByPurge: unarchived ? false : existing.archivedByPurge,
+        items: recovered.items,
+        updatedAt,
+      };
+      yield* writePurgeJournalAt(paths.journalFile, nextJournal).pipe(
+        Effect.provideService(FileSystem.FileSystem, paths.fs),
+        Effect.provideService(Path.Path, paths.path),
+      );
+      return {
+        threadId,
+        phase,
+        fullyRestored,
+        restoredBindings: recovered.restoredBindings,
+        unrecoverableBindings: recovered.unrecoverableBindings,
+        unarchived,
+      } satisfies PurgeRecoverySummary;
+    });
+
+    if (orchestrator.withThreadDeletion) {
+      return yield* orchestrator
+        .withThreadDeletion(threadId, (_childIds, commit) => runRestore(commit))
+        .pipe(Effect.orElseSucceed(() => undefined));
     }
-    return result;
+    return yield* runRestore();
+  });
+
+  const recoverInterruptedPurges = Effect.gen(function* () {
+    const root = yield* resolveJournalRoot;
+    if (root === undefined || Option.isNone(fsOption) || Option.isNone(pathOption)) {
+      return [] as ReadonlyArray<PurgeRecoverySummary>;
+    }
+    const fs = fsOption.value;
+    const path = pathOption.value;
+    const exists = yield* fs.exists(root).pipe(Effect.orElseSucceed(() => false));
+    if (!exists) return [] as ReadonlyArray<PurgeRecoverySummary>;
+    const entries = yield* fs.readDirectoryEntries(root).pipe(Effect.orElseSucceed(() => []));
+    const summaries: Array<PurgeRecoverySummary> = [];
+    for (const entry of entries) {
+      if (entry.type !== "Directory") continue;
+      const journalFile = path.join(root, entry.name, "journal.json");
+      const journal = yield* readPurgeJournalAt(journalFile).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      if (!journal) continue;
+      if (journal.phase !== "preparing" && journal.phase !== "deleting") continue;
+      const summary = yield* restorePurgeBackup(journal.threadId);
+      if (summary) {
+        yield* Effect.logWarning("T3 Code S recovered an interrupted multi-CLI thread purge", {
+          ...summary,
+        });
+        summaries.push(summary);
+      }
+    }
+    return summaries as ReadonlyArray<PurgeRecoverySummary>;
   });
 
   const purgeThread = Effect.fn("T3CodeSThreadPurge.purgeThread")(function* (
@@ -157,8 +578,10 @@ const make = Effect.gen(function* () {
     const threadId = input.threadId;
     const fail = (reason: T3CodeSPurgeError["reason"], detail: string) =>
       new T3CodeSPurgeError({ threadId, reason, detail });
-    if (!orchestrator.withThreadDeletion)
+    if (!orchestrator.withThreadDeletion) {
       return yield* fail("failed", "Thread deletion is unavailable.");
+    }
+    const paths = yield* journalPathsFor(threadId);
     const locked = yield* orchestrator
       .withThreadDeletion(threadId, (childIds, commit) =>
         Effect.gen(function* () {
@@ -171,6 +594,11 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(() => fail("not_found", "This thread no longer exists.")));
           const thread = records.thread;
           if (thread.deletedAt !== null) {
+            if (paths) {
+              yield* removePurgeJournalDir(paths.dir).pipe(
+                Effect.provideService(FileSystem.FileSystem, paths.fs),
+              );
+            }
             return yield* fail("not_found", "This thread was already deleted.");
           }
           if (thread.title !== input.confirmedTitle) {
@@ -185,6 +613,7 @@ const make = Effect.gen(function* () {
 
           // Side chats are deleted with their parent thread, so their sessions go too.
           const targets: Array<NativeTarget> = [];
+          const ownedSnapshots: Array<unknown> = [];
           const seen = new Set<string>();
           const group = new Set([threadId, ...childIds].map(String));
           for (const id of [threadId, ...childIds]) {
@@ -208,6 +637,18 @@ const make = Effect.gen(function* () {
                 "T3 cannot verify a native session for this thread. Its history was kept.",
               );
             }
+            if (paths) {
+              const fullSnapshot = yield* orchestrator
+                .getThreadRecords(id, [
+                  "runs",
+                  "messages",
+                  "turnItems",
+                  "providerThreads",
+                  "providerTurns",
+                ])
+                .pipe(Effect.orElseSucceed(() => owned));
+              ownedSnapshots.push(fullSnapshot);
+            }
             const bindings = owned.providerThreads.flatMap((provider) => [
               provider,
               ...owned.providerTurns
@@ -229,18 +670,19 @@ const make = Effect.gen(function* () {
               ) {
                 return yield* fail("failed", "无法核实 CLI 原生会话的绑定，已保留对话。");
               }
-              const key = `${providerThread.providerInstanceId}\0${nativeThreadId}`;
+              const key = bindingKey(providerThread.providerInstanceId, nativeThreadId);
               if (seen.has(key)) continue;
               const owners = yield* sql<{
                 thread_id: string;
               }>`SELECT p.thread_id FROM orchestration_v2_projection_provider_threads p
                 JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
                 WHERE t.deleted_at IS NULL AND p.driver = ${providerThread.driver}
-                AND json_extract(p.payload_json, '$.nativeThreadRef.nativeId') = ${nativeThreadId}
+                AND (CASE WHEN json_valid(p.payload_json) THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') END) = ${nativeThreadId}
                 UNION SELECT u.thread_id FROM orchestration_v2_projection_provider_turns u
                 JOIN orchestration_v2_projection_threads t ON t.thread_id = u.thread_id
-                WHERE t.deleted_at IS NULL AND json_extract(u.payload_json, '$.nativeThreadRef.driver') = ${providerThread.driver}
-                AND json_extract(u.payload_json, '$.nativeThreadRef.nativeId') = ${nativeThreadId}`.pipe(
+                WHERE t.deleted_at IS NULL
+                AND (CASE WHEN json_valid(u.payload_json) THEN json_extract(u.payload_json, '$.nativeThreadRef.driver') END) = ${providerThread.driver}
+                AND (CASE WHEN json_valid(u.payload_json) THEN json_extract(u.payload_json, '$.nativeThreadRef.nativeId') END) = ${nativeThreadId}`.pipe(
                 Effect.mapError((cause) => fail("failed", describe(cause))),
               );
               if (owners.some((row) => !group.has(row.thread_id))) {
@@ -268,19 +710,152 @@ const make = Effect.gen(function* () {
             }
           }
 
+          const existingJournal = paths
+            ? yield* readPurgeJournalAt(paths.journalFile).pipe(
+                Effect.provideService(FileSystem.FileSystem, paths.fs),
+              )
+            : undefined;
+          const priorItemsByKey = new Map(
+            (existingJournal?.items ?? []).map((item) => [
+              bindingKey(item.providerInstanceId, item.nativeThreadId),
+              item,
+            ]),
+          );
+          const hadPriorDeletes = (existingJournal?.items ?? []).some(
+            (item) => item.status === "deleted",
+          );
+          const wasArchived = existingJournal
+            ? existingJournal.wasArchivedBeforePurge
+            : thread.archivedAt !== null;
+          const stamp = yield* nowIso;
+
+          let initialJournal: PurgeJournal = {
+            threadId,
+            childIds: [...childIds],
+            confirmedTitle: input.confirmedTitle,
+            wasArchivedBeforePurge: wasArchived,
+            archivedByPurge: existingJournal?.archivedByPurge ?? false,
+            phase: "preparing",
+            backupDir: paths?.backupsDir ?? "",
+            t3SnapshotPath: paths?.t3SnapshotPath ?? "",
+            items: targets.map((target) => {
+              const prior = priorItemsByKey.get(
+                bindingKey(target.providerThread.providerInstanceId, target.nativeThreadId),
+              );
+              return {
+                providerInstanceId: target.providerThread.providerInstanceId,
+                driver: target.providerThread.driver,
+                nativeThreadId: target.nativeThreadId,
+                status: prior?.status === "deleted" ? "deleted" : "pending",
+                ...(prior?.backup === undefined ? {} : { backup: prior.backup }),
+                updatedAt: prior?.updatedAt ?? stamp,
+              };
+            }),
+            startedAt: existingJournal?.startedAt ?? stamp,
+            updatedAt: stamp,
+          };
+
+          if (paths && targets.length > 0) {
+            if (!existingJournal) {
+              yield* writeSnapshotJson(paths.t3SnapshotPath, {
+                threadId,
+                childIds,
+                wasArchivedBeforePurge: wasArchived,
+                capturedAt: stamp,
+                threads: ownedSnapshots,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, paths.fs),
+                Effect.provideService(Path.Path, paths.path),
+              );
+            }
+            yield* writePurgeJournalAt(paths.journalFile, initialJournal).pipe(
+              Effect.provideService(FileSystem.FileSystem, paths.fs),
+              Effect.provideService(Path.Path, paths.path),
+            );
+          }
+
           // Archiving detaches T3's own live sessions, which hold Codex's writer lock.
-          const wasArchived = thread.archivedAt !== null;
-          if (targets.length > 0 && !wasArchived) {
+          if (targets.length > 0 && thread.archivedAt === null) {
             yield* dispatch("thread.archive").pipe(
               Effect.mapError((cause) =>
                 fail("failed", `Could not release the session: ${describe(cause)}`),
               ),
             );
+            initialJournal = { ...initialJournal, archivedByPurge: true, updatedAt: yield* nowIso };
+            if (paths) {
+              yield* writePurgeJournalAt(paths.journalFile, initialJournal).pipe(
+                Effect.provideService(FileSystem.FileSystem, paths.fs),
+                Effect.provideService(Path.Path, paths.path),
+              );
+            }
           }
-          const native = yield* removeBindings(targets).pipe(Effect.scoped);
+
+          const outcome =
+            targets.length === 0
+              ? {
+                  native: [] as T3CodeSPurgedNativeThread[],
+                  stillDeleted: 0,
+                  hadPriorDeletes: false,
+                }
+              : yield* removeBindings(targets, {
+                  paths,
+                  journal: initialJournal,
+                  hadPriorDeletes,
+                }).pipe(
+                  Effect.scoped,
+                  Effect.onExit((exit) =>
+                    Exit.isFailure(exit) && targets.length > 0 && !wasArchived
+                      ? Effect.gen(function* () {
+                          yield* dispatch("thread.unarchive").pipe(Effect.ignore);
+                          if (paths) {
+                            const latest = yield* readPurgeJournalAt(paths.journalFile).pipe(
+                              Effect.provideService(FileSystem.FileSystem, paths.fs),
+                            );
+                            if (latest) {
+                              yield* writePurgeJournalAt(paths.journalFile, {
+                                ...latest,
+                                archivedByPurge: false,
+                                updatedAt: yield* nowIso,
+                              }).pipe(
+                                Effect.provideService(FileSystem.FileSystem, paths.fs),
+                                Effect.provideService(Path.Path, paths.path),
+                              );
+                            }
+                          }
+                        }).pipe(Effect.ignore)
+                      : Effect.void,
+                  ),
+                );
+
+          const { native } = outcome;
           if (native.some((entry) => !entry.deleted)) {
             if (targets.length > 0 && !wasArchived) {
               yield* dispatch("thread.unarchive").pipe(Effect.ignore);
+            }
+            if (paths) {
+              const latest = yield* readPurgeJournalAt(paths.journalFile).pipe(
+                Effect.provideService(FileSystem.FileSystem, paths.fs),
+              );
+              if (
+                latest &&
+                outcome.stillDeleted === 0 &&
+                !outcome.hadPriorDeletes &&
+                !native.some((entry) => entry.restored)
+              ) {
+                // Prepare failed before any CLI session was touched: clean up the unused scratch backup.
+                yield* removePurgeJournalDir(paths.dir).pipe(
+                  Effect.provideService(FileSystem.FileSystem, paths.fs),
+                );
+              } else if (latest && !wasArchived) {
+                yield* writePurgeJournalAt(paths.journalFile, {
+                  ...latest,
+                  archivedByPurge: false,
+                  updatedAt: yield* nowIso,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, paths.fs),
+                  Effect.provideService(Path.Path, paths.path),
+                );
+              }
             }
             yield* Effect.logWarning("T3 Code S purge kept the thread: a native delete failed", {
               threadId,
@@ -293,9 +868,11 @@ const make = Effect.gen(function* () {
                 status: "native_failed",
                 t3Deleted: false,
                 native,
+                ...(paths && outcome.stillDeleted > 0 ? { backupPath: paths.dir } : {}),
               } satisfies T3CodeSPurgeThreadResult,
             };
           }
+
           yield* dispatch("thread.delete").pipe(
             Effect.mapError((cause) =>
               fail(
@@ -304,6 +881,11 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+          if (paths) {
+            yield* removePurgeJournalDir(paths.dir).pipe(
+              Effect.provideService(FileSystem.FileSystem, paths.fs),
+            );
+          }
           yield* Effect.logInfo("T3 Code S purge deleted a thread and its native sessions", {
             threadId,
             nativeSessions: native.length,
@@ -344,7 +926,12 @@ const make = Effect.gen(function* () {
     return { ...locked.result, status: "cleanup_pending" as const };
   });
 
-  return { purgeThread };
+  return {
+    purgeThread,
+    getPurgeJournal,
+    restorePurgeBackup,
+    recoverInterruptedPurges,
+  };
 });
 
 export type T3CodeSThreadPurgeShape = Effect.Success<typeof make>;

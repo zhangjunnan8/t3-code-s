@@ -3100,3 +3100,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsT3CodeSSyncThreadsRpc,
   WsT3CodeSPurgeThreadRpc,
 ).middleware(RpcScopeAuthorization);
+
+export * from "./t3-code-s.ts";
