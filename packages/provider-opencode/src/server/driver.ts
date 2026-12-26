@@ -206,6 +206,7 @@ function selectOpenCodeRuntimeAdapter(input: {
     }),
     planSelectionTransition: (transition) =>
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
+    nativeThreadDeletion: "session",
     openSession: (session) =>
       Effect.flatMap(pick(input.resolve), (adapter) => adapter.openSession(session)),
   };

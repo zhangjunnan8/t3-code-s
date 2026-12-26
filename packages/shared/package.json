@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./t3CodeSManagedPolicy": "./src/t3CodeSManagedPolicy.ts",
+    "./t3CodeSUpdates": "./src/t3CodeSUpdates.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",

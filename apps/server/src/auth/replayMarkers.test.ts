@@ -49,7 +49,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
       const writeAged = (name: string, age: Duration.Duration) =>
         secretStore
           .create(name, Uint8Array.from([1]))
-          .pipe(Effect.andThen(setAge(`${name}.bin`, age)));
+          .pipe(Effect.andThen(setAge(`${ServerSecretStore.storedSecretName(name)}.bin`, age)));
 
       const justExpired = Duration.sum(REPLAY_MARKER_MAX_AGE, Duration.seconds(1));
       const expiredMarkers = [
@@ -73,7 +73,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
       assert.deepStrictEqual(
         remaining.toSorted(),
         [
-          ...REAL_SECRET_NAMES.map((name) => `${name}.bin`),
+          ...REAL_SECRET_NAMES.map((name) => `${ServerSecretStore.storedSecretName(name)}.bin`),
           "dpop-proof-at-max-age.bin",
           pendingSetFile,
         ].toSorted(),

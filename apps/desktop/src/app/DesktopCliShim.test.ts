@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
+import { type CliShimTarget, launcherPath, renderCliShim } from "./DesktopCliShim.ts";
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -45,7 +45,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
   const root = tempRoot();
   const image = NodePath.join(root, "image");
   writeExecutable(NodePath.join(image, "t3code"), app);
-  const appImage = NodePath.join(root, "T3 Code.AppImage");
+  const appImage = NodePath.join(root, "T3 Code S.AppImage");
   writeExecutable(
     appImage,
     [
@@ -77,10 +77,12 @@ const isAlive = (pid: number) => {
 };
 
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Vitest skip guard checks the actual test host platform.
+const isWindows = NodeOS.platform() === "win32";
 
 describe("renderCliShim", () => {
   // The server skips its compile cache only under APPIMAGE; each mount path is new.
-  it("tells the CLI it runs from the mounted AppImage", () => {
+  it.skipIf(isWindows)("tells the CLI it runs from the mounted AppImage", () => {
     const { appImage, shim } = fakeAppImage();
     const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
@@ -108,7 +110,7 @@ describe("renderCliShim", () => {
         "",
       ].join("\n"),
     );
-    const appImage = NodePath.join(root, "T3 Code.AppImage");
+    const appImage = NodePath.join(root, "T3 Code S.AppImage");
     writeExecutable(
       appImage,
       [
@@ -139,7 +141,7 @@ describe("renderCliShim", () => {
     }
   });
 
-  it("keeps the install's T3 home under sudo, unless one is set", () => {
+  it.skipIf(isWindows)("keeps the install's T3 home under sudo, unless one is set", () => {
     const root = tempRoot();
     writeExecutable(NodePath.join(root, "app"), REPORTER);
     const shim = writeShim(root, {
@@ -153,9 +155,9 @@ describe("renderCliShim", () => {
     expect(relative.stdout).toContain(`cli=${shim}`);
   });
 
-  it("runs an installed app's server directly", () => {
+  it.skipIf(isWindows)("runs an installed app's server directly", () => {
     const root = tempRoot();
-    const executable = NodePath.join(root, "opt", "T3 Code", "t3code");
+    const executable = NodePath.join(root, "opt", "T3 Code S", "t3code");
     writeExecutable(executable, REPORTER);
     const shim = writeShim(root, {
       kind: "direct",
@@ -170,8 +172,18 @@ describe("renderCliShim", () => {
     ]);
   });
 
+  it("keeps its command next to the official launcher in the shared home", () => {
+    const baseDir = NodePath.join(tempRoot(), ".t3");
+    const official = NodePath.join(baseDir, "bin", "t3.cmd");
+    writeExecutable(official, "official launcher");
+    const filename = launcherPath({ baseDir, path: NodePath, platform: "win32" });
+    expect(filename).toBe(NodePath.join(baseDir, "bin", "t3s.cmd"));
+    writeExecutable(filename, "S launcher");
+    expect(NodeFS.readFileSync(official, "utf8")).toBe("official launcher");
+  });
+
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
-    const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\T3 Code.exe";
+    const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\T3 Code S.exe";
     const script = renderCliShim({
       target: { kind: "windows", executable, entry: "C:\\Apps\\server.asar\\bin.mjs" },
       shimPath: "C:\\Users\\José\\.t3\\bin\\t3.cmd",
@@ -181,7 +193,7 @@ describe("renderCliShim", () => {
     expect(lines).toContain("setlocal EnableExtensions DisableDelayedExpansion");
     expect(lines).toContain("chcp 65001 >nul");
     expect(lines).toContain(
-      'if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\T3 Code.exe" goto run',
+      'if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\T3 Code S.exe" goto run',
     );
     const bare = lines.filter(
       (line) => line.includes("whoami") && !/"[^"]*whoami[^"]*"/.test(line),

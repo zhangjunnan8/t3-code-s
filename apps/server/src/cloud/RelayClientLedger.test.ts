@@ -40,7 +40,7 @@ const entryNames = (stateDir: string) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     return yield* fs
-      .readDirectory(path.join(stateDir, "relay-clients"))
+      .readDirectory(path.join(stateDir, "t3-code-s-relay-clients"))
       .pipe(Effect.orElseSucceed(() => []));
   });
 
@@ -48,6 +48,20 @@ const hostPlatform = HostProcess.Platform.defaultValue();
 // procps accepts the same `ps` flags as macOS, so Linux also covers the macOS path.
 const observedPlatforms: ReadonlyArray<NodeJS.Platform> =
   hostPlatform === "linux" ? ["linux", "darwin"] : hostPlatform === "darwin" ? ["darwin"] : [];
+
+it.effect("leaves process records from the official Relay in its own directory", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stateDir = yield* fs.makeTempDirectoryScoped();
+    const official = path.join(stateDir, "relay-clients");
+    yield* fs.makeDirectory(official);
+    const record = path.join(official, "42.json");
+    yield* fs.writeFileString(record, "official fixture");
+    yield* RelayClientLedger.make({ stateDir });
+    expect(yield* fs.readFileString(record)).toBe("official fixture");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform) => {
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -96,7 +110,7 @@ describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform)
         yield* Effect.asVoid(dead.track(unrelated.pid));
         yield* deadOwner.kill;
         // The recorded client has exited and its pid now belongs to another process.
-        const entryPath = path.join(stateDir, "relay-clients", `${unrelated.pid}.json`);
+        const entryPath = path.join(stateDir, "t3-code-s-relay-clients", `${unrelated.pid}.json`);
         const entry = JSON.parse(yield* fs.readFileString(entryPath));
         entry.client.startTime = "0";
         yield* fs.writeFileString(entryPath, JSON.stringify(entry));

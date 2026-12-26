@@ -542,6 +542,13 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+// T3 Code S: all added RPCs live in ./t3-code-s.ts.
+import {
+  T3_CODE_S_WS_METHODS,
+  WsT3CodeSPurgeThreadRpc,
+  WsT3CodeSSyncThreadRpc,
+  WsT3CodeSSyncThreadsRpc,
+} from "./t3-code-s.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -824,6 +831,7 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  ...T3_CODE_S_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3088,4 +3096,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsT3CodeSSyncThreadRpc,
+  WsT3CodeSSyncThreadsRpc,
+  WsT3CodeSPurgeThreadRpc,
 ).middleware(RpcScopeAuthorization);

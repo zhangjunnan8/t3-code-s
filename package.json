@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "t3s:brand": "node scripts/t3-code-s-brand.mjs",
+    "t3s:brand:check": "node scripts/t3-code-s-brand.mjs --check",
+    "t3s:privacy-check": "node scripts/t3s/privacy-check.mjs",
+    "t3s:gates": "node scripts/t3s/gates.mjs",
     "prepare": "vp config --no-agent",
     "dev": "node scripts/dev-runner.ts dev",
     "profile:startup": "node scripts/profile-startup.mjs",

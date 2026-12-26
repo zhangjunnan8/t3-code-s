@@ -22,10 +22,10 @@ import {
   ManagedPolicyFileError,
   managedPolicyPath,
   layerWindowsRegistry,
-  readManagedPolicy,
   readManagedPolicyFile,
   resolveRemotePolicy,
 } from "@t3tools/shared/managedPolicyFile";
+import { readT3CodeSManagedPolicy as readManagedPolicy } from "@t3tools/shared/t3CodeSManagedPolicy";
 
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";

@@ -1,3 +1,4 @@
+import { runKiroCli } from "./status.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -561,6 +562,16 @@ export const makeKiroAdapter = Effect.fn("makeKiroAdapter")(function* (
 ) {
   return yield* makeAcpAdapter({
     instanceId: options.instanceId,
+    deleteCliSession: Effect.fn("kiro.deleteCliSession")(function* (id, cwd) {
+      const result = yield* runKiroCli(
+        options.settings,
+        ["chat", "--delete-session", id],
+        options.environment,
+        cwd,
+      );
+      if (result.code !== 0)
+        return yield* Effect.fail(`原生删除命令失败（退出码 ${result.code}）。`);
+    }),
     flavor: makeKiroAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
     environment: options.environment,
