@@ -195,6 +195,7 @@ const TARGETED_WORKSPACE_TESTS = [
       "src/state/usageAccess.test.ts",
       "src/authorization/remote.test.ts",
       "src/relay/managedRelay.test.ts",
+      "src/newProvider.test.ts",
     ],
   },
   {
@@ -234,6 +235,10 @@ const TARGETED_WORKSPACE_TESTS = [
       "src/t3-code-s/ProjectMembership.test.ts",
       "src/cloud/RelayClientLedger.test.ts",
       "src/t3-code-s/codexHistoryMapping.test.ts",
+      "src/t3-code-s/agyHistoryMapping.test.ts",
+      "src/t3-code-s/AntigravityContinuity.test.ts",
+      "src/t3-code-s/ThreadPurge.test.ts",
+      "src/t3-code-s/NativeDeletionAdapters.test.ts",
     ],
   },
   {
@@ -246,6 +251,9 @@ const TARGETED_WORKSPACE_TESTS = [
       "src/components/desktopUpdate.logic.test.ts",
       "src/components/threadActionMenu.logic.test.ts",
       "src/hooks/useThreadActionMenu.test.ts",
+      "src/selfhost/account-client.test.ts",
+      "src/confirmDialog.test.ts",
+      "src/components/files/remoteFileTransferGuard.test.ts",
     ],
   },
   {
@@ -287,6 +295,7 @@ const TARGETED_WORKSPACE_TESTS = [
       "run",
       "scripts/linux-after-pack.test.ts",
       "scripts/build-desktop-artifact.test.ts",
+      "scripts/t3s/privacy-check.test.mjs",
     ],
   },
 ];
