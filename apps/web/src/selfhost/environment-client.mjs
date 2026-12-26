@@ -10,7 +10,7 @@ export function createEnvironmentClient({ account, resource, fetch: fetcher = gl
       signal: AbortSignal.timeout(30000),
     });
     if (response.status === 401 && retry) {
-      await account.getToken({ forceRefresh: true });
+      await account.getToken({ forceRefresh: true, rejectedToken: token });
       return request(path, method, false);
     }
     if (!response.ok) {

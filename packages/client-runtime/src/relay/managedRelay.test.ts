@@ -321,4 +321,31 @@ describe("ManagedRelayClient", () => {
       ]);
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, accessTokenStore)));
   });
+
+  it.effect(
+    "falls back to an empty list when an older self-hosted relay returns 404 for host requests",
+    () => {
+      let status = 404;
+      const fetchFn = (() =>
+        Promise.resolve(new Response(null, { status }))) satisfies typeof globalThis.fetch;
+
+      return Effect.gen(function* () {
+        const relayClient = yield* ManagedRelay.ManagedRelayClient;
+        const requests = yield* relayClient.listHostRequests({
+          clerkToken: clerkToken("user-1", "session-1"),
+        });
+        expect(requests).toEqual([]);
+
+        status = 500;
+        const failure = yield* relayClient
+          .listHostRequests({ clerkToken: clerkToken("user-1", "session-1") })
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ManagedRelayRequestFailedError",
+          action: "list relay host requests",
+          status: 500,
+        });
+      }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
+    },
+  );
 });

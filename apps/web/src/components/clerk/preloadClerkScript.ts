@@ -5,5 +5,6 @@ import { preload } from "react-dom";
  * other requests are in flight. Saved LAN routes that never answer keep it held until Clerk gives up.
  */
 export function preloadClerkScript(url: string) {
+  if (!url) return;
   preload(url, { as: "script", crossOrigin: "anonymous", fetchPriority: "high" });
 }

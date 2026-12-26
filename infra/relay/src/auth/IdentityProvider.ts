@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as ClerkHttpClient from "./ClerkHttpClient.ts";
+import * as OidcUserTokens from "./OidcUserTokens.ts";
 
 export class IdentityProviderError extends Schema.TaggedError<IdentityProviderError>()(
   "IdentityProviderError",
@@ -106,6 +107,9 @@ export function __resetKeySetCacheForTest(): void {
 
 const makeClerk = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
+  if (config.oidc) {
+    return OidcUserTokens.makeIdentityProvider(config.oidc);
+  }
   const signature = yield* Signature.Signature;
   const clerk = (yield* ClerkHttpClient.ClerkHttpClient).pipe(
     HttpClient.retryTransient({ times: 2 }),

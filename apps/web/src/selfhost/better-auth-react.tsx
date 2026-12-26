@@ -12,6 +12,8 @@ import {
 import { createPortal } from "react-dom";
 import { createAccountClient } from "./account-client.mjs";
 import { createEnvironmentClient } from "./environment-client.mjs";
+import { passkeys as disabledPasskeys } from "./passkeys";
+import { setClerkLoadRetryHandler } from "../components/clerk/clerkLoadFailure";
 import { useGT } from "gt-react";
 import { ServerIcon, UserRoundIcon } from "lucide-react";
 import { SidebarMenuButton } from "../components/ui/sidebar";
@@ -130,6 +132,7 @@ type CustomPage = {
 let modal: {
   kind: "login" | "profile" | null;
   pages?: CustomPage[];
+  startUrl?: string;
   mountContent?: (element: HTMLDivElement | null) => void;
 } = { kind: null };
 const modalListeners = new Set<() => void>();
@@ -144,10 +147,23 @@ const subscribeModal = (fn: () => void) => {
   };
 };
 const getModal = () => modal;
+const selfhostClerkEnvironment = {
+  userSettings: {
+    authenticatableSocialStrategies: [] as string[],
+    attributes: {
+      email_address: { enabled: true, used_for_first_factor: true },
+      passkey: { enabled: false, used_for_first_factor: false },
+    },
+  },
+};
 const clerk = {
+  __internal_environment: selfhostClerkEnvironment,
   get status() {
     const state = account.getSnapshot();
-    return state.status === "ready" ? "ready" : state.status;
+    // An unreachable or unconfirmed restore leaves `user === undefined`; surface `"error"` so
+    // callers never treat an offline launch as a confirmed sign-out.
+    if (state.status === "ready" && state.user === undefined) return "error";
+    return state.status;
   },
   get user() {
     return account.getSnapshot().user;
@@ -167,24 +183,36 @@ const clerk = {
     changeModal({ kind: "login" });
   },
   openUserProfile(options?: { customPages?: CustomPage[]; __experimental_startPath?: string }) {
+    const startUrl = options?.__experimental_startPath?.replace(/^\/+/, "");
     changeModal({
       kind: "profile",
       ...(options?.customPages ? { pages: options.customPages } : {}),
+      ...(startUrl ? { startUrl } : {}),
     });
   },
-  signOut: () => account.signOut(),
+  signOut: (_options?: unknown) => account.signOut(),
 };
 export function useClerk() {
-  useSyncExternalStore(account.subscribe, account.getSnapshot);
+  useSyncExternalStore(account.subscribe, account.getSnapshot, account.getSnapshot);
   return clerk;
 }
 export function useAuth(_options?: unknown) {
-  const state = useSyncExternalStore(account.subscribe, account.getSnapshot);
+  const state = useSyncExternalStore(account.subscribe, account.getSnapshot, account.getSnapshot);
   return {
-    isLoaded: state.status === "ready",
+    isLoaded: state.status === "ready" && state.user !== undefined,
     isSignedIn: Boolean(state.user),
     userId: state.user?.id ?? null,
     getToken: account.getToken,
+  };
+}
+export function useUser() {
+  const state = useSyncExternalStore(account.subscribe, account.getSnapshot, account.getSnapshot);
+  return {
+    isLoaded: state.status === "ready" && state.user !== undefined,
+    isSignedIn: Boolean(state.user),
+    user: state.user
+      ? { ...state.user, primaryEmailAddress: { emailAddress: state.user.email } }
+      : null,
   };
 }
 export type ClerkProviderProps = {
@@ -205,8 +233,12 @@ function ProfilePage({ page }: { page: CustomPage }) {
 }
 function AccountDialog() {
   const gt = useGT();
-  const state = useSyncExternalStore(account.subscribe, account.getSnapshot);
-  const { kind, pages, mountContent } = useSyncExternalStore(subscribeModal, getModal);
+  const state = useSyncExternalStore(account.subscribe, account.getSnapshot, account.getSnapshot);
+  const { kind, pages, startUrl, mountContent } = useSyncExternalStore(
+    subscribeModal,
+    getModal,
+    getModal,
+  );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -244,7 +276,10 @@ function AccountDialog() {
     setBusy(false);
     if (account.getSnapshot().user) changeModal({ kind: null });
   };
-  const page = pages?.find((item) => item.url === "t3-connect");
+  const page =
+    (startUrl && startUrl !== "t3-chat"
+      ? pages?.find((item) => item.url === startUrl)
+      : undefined) ?? pages?.find((item) => item.url === "t3-connect");
   return (
     <Dialog
       open={kind !== null}
@@ -318,26 +353,62 @@ function AccountDialog() {
     </Dialog>
   );
 }
-let restoring: Promise<void> | undefined;
+const RESTORE_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
+let initialRestore: Promise<void> | undefined;
 export function ClerkProvider({ children }: ClerkProviderProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore the external Better Auth session on the first provider mount.
   useEffect(() => {
-    if (!restoring) restoring = account.restore();
-    const retryIfUnknown = () => {
-      const snapshot = account.getSnapshot();
-      if (snapshot.user === undefined && snapshot.error) void account.restore();
-    };
-    // Windows can bring up the desktop before its network route is ready.
-    let retry: number | undefined;
     let mounted = true;
-    void restoring.then(() => {
-      if (mounted) retry = window.setTimeout(retryIfUnknown, 5000);
+    let retryTimer: number | undefined;
+    let retryIndex = 0;
+    let lastAttemptAt = Date.now();
+    const scheduleNextRetry = () => {
+      if (!mounted) return;
+      const snapshot = account.getSnapshot();
+      if (snapshot.user !== undefined || !snapshot.error) return;
+      const delay =
+        RESTORE_RETRY_DELAYS_MS[Math.min(retryIndex, RESTORE_RETRY_DELAYS_MS.length - 1)]!;
+      retryIndex += 1;
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => {
+        void retryIfUnknown();
+      }, delay);
+    };
+    const retryIfUnknown = async () => {
+      const snapshot = account.getSnapshot();
+      if (
+        !mounted ||
+        snapshot.status === "loading" ||
+        snapshot.user !== undefined ||
+        !snapshot.error
+      ) {
+        return;
+      }
+      lastAttemptAt = Date.now();
+      await account.restore();
+      scheduleNextRetry();
+    };
+    const retryOnFocus = () => {
+      if (Date.now() - lastAttemptAt >= 5_000) {
+        void retryIfUnknown();
+      }
+    };
+    setClerkLoadRetryHandler(() => {
+      retryIndex = 0;
+      lastAttemptAt = Date.now();
+      void account.restore().then(scheduleNextRetry);
     });
+    // Windows and VPN/Tailscale routes can come up after the desktop window mounts.
+    initialRestore ??= account.restore();
+    void initialRestore.then(scheduleNextRetry);
     window.addEventListener("online", retryIfUnknown);
+    window.addEventListener("focus", retryOnFocus);
     return () => {
       mounted = false;
-      window.clearTimeout(retry);
+      setClerkLoadRetryHandler(null);
+      window.clearTimeout(retryTimer);
       window.removeEventListener("online", retryIfUnknown);
+      window.removeEventListener("focus", retryOnFocus);
     };
   }, []);
   return (
@@ -376,4 +447,6 @@ export const UserButton = Object.assign(AccountButton, {
     url?: string;
   }) => null,
 });
-export const passkeys = undefined;
+export const passkeys = disabledPasskeys;
+export const clerkJSScriptUrl = (_options?: unknown) => "";
+export const clerkUIScriptUrl = (_options?: unknown) => "";

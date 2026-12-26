@@ -1,1 +1,1 @@
-export const passkeys = undefined;
+export const passkeys = { isSupported: () => false } as const;

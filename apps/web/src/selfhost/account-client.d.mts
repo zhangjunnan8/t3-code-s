@@ -4,6 +4,12 @@ export interface User {
   name?: string;
 }
 type Snapshot = { status: "loading" | "ready" | "error"; user?: User | null; error?: string };
+export interface GetTokenOptions {
+  forceRefresh?: boolean;
+  skipCache?: boolean;
+  template?: string;
+  rejectedToken?: string;
+}
 export function createAccountClient(options: {
   issuer: string;
   clientId: string;
@@ -15,5 +21,5 @@ export function createAccountClient(options: {
   restore(): Promise<void>;
   signIn(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
-  getToken(options?: { forceRefresh?: boolean }): Promise<string | null>;
+  getToken(options?: GetTokenOptions): Promise<string | null>;
 };

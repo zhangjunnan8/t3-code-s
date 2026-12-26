@@ -478,8 +478,6 @@ export default defineConfig(({ command, mode }) => {
     ],
     optimizeDeps: {
       include: [
-        "@clerk/clerk-js",
-        "@clerk/react/internal",
         "@pierre/diffs",
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
@@ -516,7 +514,7 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       alias: [
         {
-          find: /^@clerk\/(react|electron\/react)$/,
+          find: /^@clerk\/(react(?:\/internal)?|electron\/react)$/,
           replacement: NodeURL.fileURLToPath(
             new URL("./src/selfhost/better-auth-react.tsx", import.meta.url),
           ),
