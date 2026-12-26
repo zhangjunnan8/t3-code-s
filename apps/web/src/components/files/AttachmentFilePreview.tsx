@@ -230,11 +230,7 @@ export function AttachmentFilePreview(props: {
       }
     : null;
   const resource = assetResource ?? attachmentResource;
-  const downloadResource = resource
-    ? resource._tag === "draft-workspace-file"
-      ? resource
-      : { ...resource, disposition: "attachment" as const }
-    : null;
+  const downloadResource = resource ? { ...resource, disposition: "attachment" as const } : null;
   const refresh = useAssetUrlRefresh(
     props.file ? null : (props.asset?.environmentId ?? null),
     props.file ? null : resource,
@@ -404,6 +400,9 @@ export function AttachmentFilePreview(props: {
         : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
   );
   const request = JSON.stringify([props.asset?.environmentId, resource, revision]);
+  const probeMatchesInlineResource =
+    downloadResource === null ||
+    (resource !== null && "disposition" in resource && resource.disposition === "attachment");
   const runRemotePreviewGuard = useEffectEvent(async () => {
     if (!props.asset) return null;
     return guardRemoteFileTransfer({
@@ -412,7 +411,7 @@ export function AttachmentFilePreview(props: {
       targetKey: remoteTargetKey,
       fileName: props.name,
       knownSizeBytes: knownRemoteSizeBytes,
-      resolveUrl: () => refresh(),
+      resolveUrl: () => (downloadResource ? prepareDownload() : refresh()),
       allowNotFoundFallback: false,
       messages,
       locale,
@@ -434,7 +433,7 @@ export function AttachmentFilePreview(props: {
         });
         return;
       }
-      if (decision.resolvedUrl) {
+      if (decision.resolvedUrl && probeMatchesInlineResource) {
         authorizedAt.current = Date.now();
         preauthorizedUrl.current = { request, url: decision.resolvedUrl };
         openRequest.current = request;
@@ -450,7 +449,7 @@ export function AttachmentFilePreview(props: {
     return () => {
       cancelled = true;
     };
-  }, [remotePreviewChecking, remoteGuardKey, request]);
+  }, [remotePreviewChecking, remoteGuardKey, request, probeMatchesInlineResource]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file || !remotePreviewApproved) return;

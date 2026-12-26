@@ -1831,18 +1831,25 @@ function FilePreviewPanelContent({
         (activeRemoteGuard?.status === "approved" && activeRemoteGuard.allowLargeFile));
   const runRemotePreviewGuard = useEffectEvent(async () => {
     if (relativePath === null) return null;
-    const resource: AssetResource | null =
+    const baseResource: AssetResource | null =
       attachment !== undefined
         ? {
             _tag: "attachment",
             attachmentId: attachment.id,
             fileName: attachment.name,
             mimeType: attachment.mimeType,
-            disposition: "inline",
+            disposition: "attachment",
           }
         : absolutePathForGuard !== null
           ? largeFileResource(threadRef, absolutePathForGuard, draft ? cwd : null)
           : null;
+    const resource: AssetResource | null =
+      baseResource !== null &&
+      (baseResource._tag === "media-file" ||
+        baseResource._tag === "draft-workspace-file" ||
+        baseResource._tag === "attachment")
+        ? { ...baseResource, disposition: "attachment" }
+        : baseResource;
     return guardRemoteFileTransfer({
       intent: "preview",
       environmentId,
@@ -1865,15 +1872,14 @@ function FilePreviewPanelContent({
             },
     });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes remote file metadata via HEAD and prompts before reading or mounting remote preview viewers
-  useEffect(() => {
-    if (!remotePreviewChecking || remoteGuardKey === null) return;
-    let cancelled = false;
-    void runRemotePreviewGuard().then((decision) => {
-      if (cancelled || !decision) return;
+  const applyRemotePreviewGuardDecision = useEffectEvent(
+    (
+      guardKey: string,
+      decision: NonNullable<Awaited<ReturnType<typeof runRemotePreviewGuard>>>,
+    ) => {
       if (!decision.allowed) {
         setRemoteGuardState({
-          key: remoteGuardKey,
+          key: guardKey,
           status: "cancelled",
           hostName: decision.hostName,
           fileName: decision.fileName,
@@ -1896,23 +1902,25 @@ function FilePreviewPanelContent({
         });
       }
       setRemoteGuardState({
-        key: remoteGuardKey,
+        key: guardKey,
         status: "approved",
         allowLargeFile: decision.allowLargeFile,
         notFoundFallback: decision.notFoundFallback,
       });
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes remote file metadata via HEAD and prompts before reading or mounting remote preview viewers
+  useEffect(() => {
+    if (!remotePreviewChecking || remoteGuardKey === null) return;
+    let cancelled = false;
+    void runRemotePreviewGuard().then((decision) => {
+      if (cancelled || !decision) return;
+      applyRemotePreviewGuardDecision(remoteGuardKey, decision);
     });
     return () => {
       cancelled = true;
     };
-  }, [
-    remotePreviewChecking,
-    remoteGuardKey,
-    attachment,
-    relativePath,
-    keptDocuments,
-    keptScopeKey,
-  ]);
+  }, [remotePreviewChecking, remoteGuardKey]);
   const file = useProjectFileQuery(
     environmentId,
     cwd,

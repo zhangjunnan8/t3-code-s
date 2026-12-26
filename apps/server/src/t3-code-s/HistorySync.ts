@@ -264,11 +264,18 @@ const make = Effect.gen(function* () {
         };
       }
       const records = yield* loadRecords(candidate.thread.id);
+      const isUnsentBeforeStart = (run: (typeof records.runs)[number]) =>
+        (run.status === "failed" || run.status === "cancelled") &&
+        run.startedAt === null &&
+        !records.providerTurns.some(
+          (pt) => pt.providerThreadId === run.providerThreadId && pt.nodeId === run.rootNodeId,
+        );
       const completedRuns = records.runs.filter(
         (run) =>
           run.id !== options?.allowActiveRunId &&
           run.providerThreadId === candidate.providerThread.id &&
-          run.status !== "rolled_back",
+          run.status !== "rolled_back" &&
+          !isUnsentBeforeStart(run),
       );
       if (
         completedRuns.length > 0 &&
@@ -656,8 +663,14 @@ const make = Effect.gen(function* () {
             }
           }
 
+          const isUnsentBeforeStart = (run: (typeof full.runs)[number]) =>
+            (run.status === "failed" || run.status === "cancelled") &&
+            run.startedAt === null &&
+            !full.providerTurns.some(
+              (pt) => pt.providerThreadId === run.providerThreadId && pt.nodeId === run.rootNodeId,
+            );
           const sortedRuns = [...full.runs]
-            .filter((run) => run.status !== "rolled_back")
+            .filter((run) => run.status !== "rolled_back" && !isUnsentBeforeStart(run))
             .sort((a, b) => a.ordinal - b.ordinal);
           const trailingRun =
             options?.allowActiveRunId !== undefined
@@ -776,6 +789,35 @@ const make = Effect.gen(function* () {
                 }
               : agyThread;
 
+          const movableRunIds = new Set<RunId>([
+            ...existingTurns.map((turn) => turn.run.id),
+            ...(trailingActiveRun === undefined ? [] : [trailingActiveRun.run.id]),
+          ]);
+          const reservedRunOrdinals = new Set<number>(
+            full.runs.filter((run) => !movableRunIds.has(run.id)).map((run) => run.ordinal),
+          );
+          const movableProviderTurnIds = new Set([
+            ...existingTurns.flatMap((turn) =>
+              turn.providerTurn === undefined ? [] : [turn.providerTurn.id],
+            ),
+            ...(trailingActiveRun?.providerTurn === undefined
+              ? []
+              : [trailingActiveRun.providerTurn.id]),
+          ]);
+          const reservedProviderTurnOrdinals = new Set<number>(
+            full.providerTurns
+              .filter(
+                (pt) =>
+                  pt.providerThreadId === providerThread.id && !movableProviderTurnIds.has(pt.id),
+              )
+              .map((pt) => pt.ordinal),
+          );
+          const reservedTurnItemOrdinals = new Set<number>(
+            full.turnItems
+              .filter((item) => item.runId === null || !movableRunIds.has(item.runId))
+              .map((item) => item.ordinal),
+          );
+
           const events = agyHistoryEvents({
             threadId,
             providerInstanceId: providerThread.providerInstanceId,
@@ -787,6 +829,9 @@ const make = Effect.gen(function* () {
             trailingActiveRun,
             baseRunOrdinalOffset,
             baseTurnItemOrdinalOffset: legacyMaxItemOrd,
+            reservedRunOrdinals,
+            reservedProviderTurnOrdinals,
+            reservedTurnItemOrdinals,
             now,
             ceilingMs:
               options?.ceiling !== undefined ? DateTime.toEpochMillis(options.ceiling) : undefined,

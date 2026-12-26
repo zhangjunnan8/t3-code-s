@@ -160,6 +160,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly profileDirectory: string;
   readonly appDataDirectory?: string | undefined;
   readonly managesProfileConfig?: boolean | undefined;
+  readonly storageMode?: AntigravitySettings["storageMode"] | undefined;
   readonly userHome?: string | undefined;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
@@ -177,6 +178,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const platform = yield* HostProcess.Platform;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
   const managesProfileConfig = input.managesProfileConfig !== false;
+  const allowsHostKeychainFallback =
+    input.storageMode !== undefined ? input.storageMode === "shared" : !managesProfileConfig;
   const profile = input.appDataDirectory ?? path.join(input.profileDirectory, "antigravity-acp");
   const legacy = "antigravity-oauth-token";
   const unified = `${legacy}-unified`;
@@ -229,10 +232,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const token = yield* activeToken;
     const hasTokenFile =
       token !== undefined && (token !== unified || (yield* fs.exists(path.join(profile, token))));
-    // Isolated sessions force profile-local file token storage, so a missing profile token must not
-    // fall through to the host Keychain. Shared/custom macOS profiles allow official Keychain sign-in.
+    // Isolated and custom stores must not fall through to the host macOS Keychain.
+    // Only shared mode (official `~/.gemini/antigravity-cli`) allows official Keychain sign-in.
     const useMacOsKeychainFallback =
-      !hasTokenFile && !managesProfileConfig && platform === "darwin";
+      !hasTokenFile && allowsHostKeychainFallback && platform === "darwin";
     if (!hasTokenFile && !useMacOsKeychainFallback) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
@@ -376,7 +379,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         return undefined;
       const token = yield* activeToken;
       if (token === undefined) {
-        return !managesProfileConfig && platform === "darwin" && lastRead?.token === "keychain"
+        return allowsHostKeychainFallback && platform === "darwin" && lastRead?.token === "keychain"
           ? lastRead.email
           : undefined;
       }

@@ -261,13 +261,18 @@ export async function readAntigravitySessionWatermark(input: {
     "file",
   );
   if (managed === undefined) {
+    const pbManaged = await antigravityManagedPath(
+      base.root,
+      [...base.prefix, "conversations", `${input.sessionId}.pb`],
+      "file",
+    );
     return {
-      exists: false,
+      exists: pbManaged !== undefined,
       maxStepIdx: -1,
       userStepIndices: [],
       lastStepType: null,
       lastStepStatus: null,
-      modifiedAtMs: 0,
+      modifiedAtMs: pbManaged?.info.mtimeMs ?? 0,
       busy: false,
     };
   }

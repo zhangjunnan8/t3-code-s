@@ -669,6 +669,9 @@ export function agyHistoryEvents(input: {
     | undefined;
   readonly baseRunOrdinalOffset?: number | undefined;
   readonly baseTurnItemOrdinalOffset?: number | undefined;
+  readonly reservedRunOrdinals?: ReadonlySet<number> | undefined;
+  readonly reservedProviderTurnOrdinals?: ReadonlySet<number> | undefined;
+  readonly reservedTurnItemOrdinals?: ReadonlySet<number> | undefined;
   readonly now: DateTime.Utc;
   readonly ceilingMs?: number | undefined;
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
@@ -689,12 +692,34 @@ export function agyHistoryEvents(input: {
     ceilingMs: input.ceilingMs,
   });
 
-  const runOrdinalBase = input.baseRunOrdinalOffset ?? 0;
-  let nextTurnItemOrdinal = (input.baseTurnItemOrdinalOffset ?? 0) + 1;
+  const reservedRuns = input.reservedRunOrdinals ?? new Set<number>();
+  const reservedProviderTurns = input.reservedProviderTurnOrdinals ?? new Set<number>();
+  const reservedTurnItems = input.reservedTurnItemOrdinals ?? new Set<number>();
+
+  const allocateNextOrdinal = (
+    cursor: { value: number },
+    reserved: ReadonlySet<number>,
+    floor?: number | undefined,
+  ): number => {
+    if (floor !== undefined && cursor.value < floor) {
+      cursor.value = floor;
+    }
+    while (reserved.has(cursor.value)) {
+      cursor.value += 1;
+    }
+    const allocated = cursor.value;
+    cursor.value += 1;
+    return allocated;
+  };
+
+  const runOrdCursor = { value: (input.baseRunOrdinalOffset ?? 0) + 1 };
+  const pturnOrdCursor = { value: (input.baseRunOrdinalOffset ?? 0) + 1 };
+  const itemOrdCursor = { value: (input.baseTurnItemOrdinalOffset ?? 0) + 1 };
 
   interface PlannedExistingShift {
     readonly existing: ExistingT3Turn;
     readonly targetRunOrdinal: number;
+    readonly targetProviderTurnOrdinal: number | undefined;
     readonly targetAnchorId: string;
     readonly itemOrdinals: ReadonlyArray<{
       readonly item: OrchestrationV2TurnItem;
@@ -705,38 +730,61 @@ export function agyHistoryEvents(input: {
   interface PlannedImportedTurn {
     readonly nativeTurn: AgyNativeTurn;
     readonly targetRunOrdinal: number;
+    readonly targetProviderTurnOrdinal: number;
     readonly window: TurnWindow;
-    readonly startItemOrdinal: number;
+    readonly importedItemOrdinals: ReadonlyArray<number>;
   }
 
   const existingShifts: Array<PlannedExistingShift> = [];
   const importedPlans: Array<PlannedImportedTurn> = [];
+  let minAllocatedRunOrdinal = Number.POSITIVE_INFINITY;
+  let maxAllocatedRunOrdinal = 0;
+  const trackRunOrd = (ord: number) => {
+    if (ord < minAllocatedRunOrdinal) minAllocatedRunOrdinal = ord;
+    if (ord > maxAllocatedRunOrdinal) maxAllocatedRunOrdinal = ord;
+  };
 
   for (const nativeTurn of agyThread.turns) {
-    const targetRunOrdinal = runOrdinalBase + nativeTurn.index + 1;
     const matched = existingByNativeIndex.get(nativeTurn.index);
     if (matched !== undefined) {
+      const targetRunOrdinal = allocateNextOrdinal(runOrdCursor, reservedRuns, matched.run.ordinal);
+      trackRunOrd(targetRunOrdinal);
+      const targetProviderTurnOrdinal =
+        matched.providerTurn === undefined
+          ? undefined
+          : allocateNextOrdinal(
+              pturnOrdCursor,
+              reservedProviderTurns,
+              matched.providerTurn.ordinal,
+            );
       const sortedItems = [...matched.turnItems].sort((a, b) => a.ordinal - b.ordinal);
       const itemOrdinals = sortedItems.map((item) => ({
         item,
-        targetOrdinal: nextTurnItemOrdinal++,
+        targetOrdinal: allocateNextOrdinal(itemOrdCursor, reservedTurnItems, item.ordinal),
       }));
       existingShifts.push({
         existing: matched,
         targetRunOrdinal,
+        targetProviderTurnOrdinal,
         targetAnchorId: nativeTurn.anchorId,
         itemOrdinals,
       });
     } else {
-      const startItemOrdinal = nextTurnItemOrdinal;
+      const targetRunOrdinal = allocateNextOrdinal(runOrdCursor, reservedRuns);
+      trackRunOrd(targetRunOrdinal);
+      const targetProviderTurnOrdinal = allocateNextOrdinal(pturnOrdCursor, reservedProviderTurns);
       // 1 user_message + each step (reasoning, tool_call, assistant)
       const itemCount = 1 + nativeTurn.steps.length;
-      nextTurnItemOrdinal += itemCount;
+      const importedItemOrdinals: Array<number> = [];
+      for (let i = 0; i < itemCount; i += 1) {
+        importedItemOrdinals.push(allocateNextOrdinal(itemOrdCursor, reservedTurnItems));
+      }
       importedPlans.push({
         nativeTurn,
         targetRunOrdinal,
+        targetProviderTurnOrdinal,
         window: windows[nativeTurn.index]!,
-        startItemOrdinal,
+        importedItemOrdinals,
       });
     }
   }
@@ -746,7 +794,8 @@ export function agyHistoryEvents(input: {
   // 1. Shift trailing active run (if pre-resume sync is running before `resumeThread`) FIRST to highest ordinal.
   if (input.trailingActiveRun !== undefined) {
     const trailing = input.trailingActiveRun;
-    const trailingRunOrd = runOrdinalBase + agyThread.turns.length + 1;
+    const trailingRunOrd = allocateNextOrdinal(runOrdCursor, reservedRuns, trailing.run.ordinal);
+    trackRunOrd(trailingRunOrd);
     if (trailing.run.ordinal !== trailingRunOrd) {
       shiftEvents.push({
         ...base,
@@ -762,24 +811,36 @@ export function agyHistoryEvents(input: {
         },
       });
     }
-    if (trailing.providerTurn && trailing.providerTurn.ordinal !== trailingRunOrd) {
-      shiftEvents.push({
-        ...base,
-        id: EventId.make(
-          `${EVENT_PREFIX}:shift-active-pturn:${trailing.providerTurn.id}:ord:${trailingRunOrd}`,
-        ),
-        type: "provider-turn.updated",
-        runId: trailing.run.id,
-        occurredAt: now,
-        payload: {
-          ...trailing.providerTurn,
-          ordinal: trailingRunOrd,
-        },
-      });
+    if (trailing.providerTurn !== undefined) {
+      const trailingPturnOrd = allocateNextOrdinal(
+        pturnOrdCursor,
+        reservedProviderTurns,
+        trailing.providerTurn.ordinal,
+      );
+      if (trailing.providerTurn.ordinal !== trailingPturnOrd) {
+        shiftEvents.push({
+          ...base,
+          id: EventId.make(
+            `${EVENT_PREFIX}:shift-active-pturn:${trailing.providerTurn.id}:ord:${trailingPturnOrd}`,
+          ),
+          type: "provider-turn.updated",
+          runId: trailing.run.id,
+          occurredAt: now,
+          payload: {
+            ...trailing.providerTurn,
+            ordinal: trailingPturnOrd,
+          },
+        });
+      }
     }
     const sortedTrailingItems = [...trailing.turnItems].sort((a, b) => a.ordinal - b.ordinal);
-    for (const item of sortedTrailingItems) {
-      const targetOrd = nextTurnItemOrdinal++;
+    const trailingItemPlans = sortedTrailingItems
+      .map((item) => ({
+        item,
+        targetOrd: allocateNextOrdinal(itemOrdCursor, reservedTurnItems, item.ordinal),
+      }))
+      .sort((left, right) => right.item.ordinal - left.item.ordinal);
+    for (const { item, targetOrd } of trailingItemPlans) {
       if (item.ordinal !== targetOrd) {
         shiftEvents.push({
           ...base,
@@ -796,13 +857,14 @@ export function agyHistoryEvents(input: {
     }
   }
 
-  // 2. Shift existing matched runs & providerTurns in DESCENDING ordinal order so UNIQUE(thread_id, ordinal)
+  // 2. Shift existing matched runs, providerTurns & turnItems in DESCENDING ordinal order so UNIQUE(thread_id, ordinal)
   // and UNIQUE(provider_thread_id, ordinal) never collide during head/middle insertions!
   const descendingExisting = [...existingShifts].sort(
     (left, right) => right.existing.run.ordinal - left.existing.run.ordinal,
   );
   for (const plan of descendingExisting) {
-    const { existing, targetRunOrdinal, targetAnchorId, itemOrdinals } = plan;
+    const { existing, targetRunOrdinal, targetProviderTurnOrdinal, targetAnchorId, itemOrdinals } =
+      plan;
     if (existing.run.ordinal !== targetRunOrdinal) {
       shiftEvents.push({
         ...base,
@@ -816,27 +878,30 @@ export function agyHistoryEvents(input: {
         },
       });
     }
-    if (existing.providerTurn !== undefined) {
-      const needsOrdUpdate = existing.providerTurn.ordinal !== targetRunOrdinal;
+    if (existing.providerTurn !== undefined && targetProviderTurnOrdinal !== undefined) {
+      const needsOrdUpdate = existing.providerTurn.ordinal !== targetProviderTurnOrdinal;
       const needsAnchorUpdate = existing.providerTurn.nativeTurnRef?.nativeId !== targetAnchorId;
       if (needsOrdUpdate || needsAnchorUpdate) {
         shiftEvents.push({
           ...base,
           id: EventId.make(
-            `${EVENT_PREFIX}:shift-pturn:${existing.providerTurn.id}:ord:${targetRunOrdinal}:${targetAnchorId}`,
+            `${EVENT_PREFIX}:shift-pturn:${existing.providerTurn.id}:ord:${targetProviderTurnOrdinal}:${targetAnchorId}`,
           ),
           type: "provider-turn.updated",
           runId: existing.run.id,
           occurredAt: now,
           payload: {
             ...existing.providerTurn,
-            ordinal: targetRunOrdinal,
+            ordinal: targetProviderTurnOrdinal,
             nativeTurnRef: nativeRef(targetAnchorId),
           },
         });
       }
     }
-    for (const { item, targetOrdinal } of itemOrdinals) {
+    const descendingItems = [...itemOrdinals].sort(
+      (left, right) => right.item.ordinal - left.item.ordinal,
+    );
+    for (const { item, targetOrdinal } of descendingItems) {
       if (item.ordinal !== targetOrdinal) {
         shiftEvents.push({
           ...base,
@@ -858,7 +923,13 @@ export function agyHistoryEvents(input: {
   const eventId = (kind: string, key: string) => EventId.make(`${EVENT_PREFIX}:${kind}:${key}`);
 
   for (const plan of importedPlans) {
-    const { nativeTurn, targetRunOrdinal, window, startItemOrdinal } = plan;
+    const {
+      nativeTurn,
+      targetRunOrdinal,
+      targetProviderTurnOrdinal,
+      window,
+      importedItemOrdinals,
+    } = plan;
     const turnKey = JSON.stringify([threadId, nativeTurn.anchorId]);
     // Derive runId from immutable nativeTurn.anchorId (never from mutable ordinal) so head/middle
     // insertions can never collide with `IdAllocator.derive.run({ threadId, ordinal })`!
@@ -943,7 +1014,7 @@ export function agyHistoryEvents(input: {
     });
     importEvents.push({
       ...base,
-      id: eventId("provider-turn", `${providerTurnId}:ord:${targetRunOrdinal}`),
+      id: eventId("provider-turn", `${providerTurnId}:ord:${targetProviderTurnOrdinal}`),
       type: "provider-turn.updated",
       runId,
       occurredAt: completedAt,
@@ -953,14 +1024,16 @@ export function agyHistoryEvents(input: {
         nodeId: rootNodeId,
         runAttemptId: null,
         nativeTurnRef: nativeRef(nativeTurn.anchorId),
-        ordinal: targetRunOrdinal,
+        ordinal: targetProviderTurnOrdinal,
         status: "completed",
         startedAt,
         completedAt,
       },
     });
 
-    let itemOrd = startItemOrdinal;
+    let importedOrdCursor = 0;
+    const nextImportedItemOrd = () => importedItemOrdinals[importedOrdCursor++]!;
+    const userItemOrd = nextImportedItemOrd();
     importEvents.push(
       {
         ...base,
@@ -985,7 +1058,7 @@ export function agyHistoryEvents(input: {
       },
       {
         ...base,
-        id: eventId("turn-item", `${userTurnItemId}:ord:${itemOrd}`),
+        id: eventId("turn-item", `${userTurnItemId}:ord:${userItemOrd}`),
         type: "turn-item.updated",
         runId,
         occurredAt: startedAt,
@@ -994,7 +1067,7 @@ export function agyHistoryEvents(input: {
           id: userTurnItemId,
           nodeId: rootNodeId,
           nativeItemRef: nativeRef(`${nativeTurn.anchorId}:user`),
-          ordinal: itemOrd,
+          ordinal: userItemOrd,
           status: "completed",
           startedAt,
           completedAt: startedAt,
@@ -1009,9 +1082,9 @@ export function agyHistoryEvents(input: {
         },
       },
     );
-    itemOrd += 1;
 
     for (const [stepIdx, step] of nativeTurn.steps.entries()) {
+      const stepItemOrd = nextImportedItemOrd();
       const stepNativeKey = `${nativeTurn.anchorId}:step:${stepIdx}`;
       const stepTurnItemId = derive.turnItemFromProviderItem({
         driver: DRIVER,
@@ -1026,7 +1099,7 @@ export function agyHistoryEvents(input: {
         ];
         importEvents.push({
           ...base,
-          id: eventId("turn-item", `${stepTurnItemId}:ord:${itemOrd}`),
+          id: eventId("turn-item", `${stepTurnItemId}:ord:${stepItemOrd}`),
           type: "turn-item.updated",
           runId,
           occurredAt: completedAt,
@@ -1035,7 +1108,7 @@ export function agyHistoryEvents(input: {
             id: stepTurnItemId,
             nodeId: rootNodeId,
             nativeItemRef: nativeRef(stepNativeKey),
-            ordinal: itemOrd,
+            ordinal: stepItemOrd,
             status: step.tool.status,
             startedAt: completedAt,
             completedAt,
@@ -1045,7 +1118,6 @@ export function agyHistoryEvents(input: {
             message: summaryLines.join("\n"),
           },
         });
-        itemOrd += 1;
         continue;
       }
 
@@ -1083,7 +1155,7 @@ export function agyHistoryEvents(input: {
       if (step.kind === "reasoning") {
         importEvents.push({
           ...base,
-          id: eventId("turn-item", `${stepTurnItemId}:ord:${itemOrd}`),
+          id: eventId("turn-item", `${stepTurnItemId}:ord:${stepItemOrd}`),
           type: "turn-item.updated",
           runId,
           nodeId,
@@ -1093,7 +1165,7 @@ export function agyHistoryEvents(input: {
             id: stepTurnItemId,
             nodeId,
             nativeItemRef: nativeRef(stepNativeKey),
-            ordinal: itemOrd,
+            ordinal: stepItemOrd,
             status: "completed",
             startedAt: completedAt,
             completedAt,
@@ -1103,7 +1175,6 @@ export function agyHistoryEvents(input: {
             streaming: false,
           },
         });
-        itemOrd += 1;
         continue;
       }
 
@@ -1136,7 +1207,7 @@ export function agyHistoryEvents(input: {
         },
         {
           ...base,
-          id: eventId("turn-item", `${stepTurnItemId}:ord:${itemOrd}`),
+          id: eventId("turn-item", `${stepTurnItemId}:ord:${stepItemOrd}`),
           type: "turn-item.updated",
           runId,
           nodeId,
@@ -1146,7 +1217,7 @@ export function agyHistoryEvents(input: {
             id: stepTurnItemId,
             nodeId,
             nativeItemRef: nativeRef(stepNativeKey),
-            ordinal: itemOrd,
+            ordinal: stepItemOrd,
             status: "completed",
             startedAt: completedAt,
             completedAt,
@@ -1158,12 +1229,11 @@ export function agyHistoryEvents(input: {
           },
         },
       );
-      itemOrd += 1;
     }
   }
 
-  const totalRunOrdinal =
-    runOrdinalBase + agyThread.turns.length + (input.trailingActiveRun !== undefined ? 1 : 0);
+  const totalRunOrdinal = maxAllocatedRunOrdinal;
+  const firstRunOrdinal = Number.isFinite(minAllocatedRunOrdinal) ? minAllocatedRunOrdinal : 1;
   if (importedPlans.length > 0) {
     importEvents.push({
       ...base,
@@ -1173,7 +1243,10 @@ export function agyHistoryEvents(input: {
       payload: {
         ...providerThread,
         lastRunOrdinal: Math.max(providerThread.lastRunOrdinal ?? 0, totalRunOrdinal),
-        firstRunOrdinal: providerThread.firstRunOrdinal ?? 1,
+        firstRunOrdinal: Math.min(
+          providerThread.firstRunOrdinal ?? firstRunOrdinal,
+          firstRunOrdinal,
+        ),
         updatedAt: now,
       },
     });

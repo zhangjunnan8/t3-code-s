@@ -315,9 +315,23 @@ describe("Antigravity shared storage, profile protection, discovery, and quota p
           },
         });
 
-        // Byte-for-byte identical in default oauth-personal mode!
+        // Byte-for-byte identical in default oauth-personal mode AND env-var-only API key mode!
         const afterDefault = yield* fs.readFileString(officialSettingsPath);
         assert.strictEqual(afterDefault, officialSettingsContent);
+
+        yield* prepareAntigravityProfile({
+          profileDirectory: dirs.profile,
+          layout,
+          userHome,
+          auth: {
+            authMethod: "gemini-api-key",
+            apiKey: "test-env-key",
+            gcpProject: "",
+            gcpLocation: "",
+          },
+        });
+        const afterApiKey = yield* fs.readFileString(officialSettingsPath);
+        assert.strictEqual(afterApiKey, officialSettingsContent);
 
         // Non-destructive merge when non-default authMethod/gcpProject is configured
         yield* prepareAntigravityProfile({
@@ -600,6 +614,26 @@ describe("Antigravity shared storage, profile protection, discovery, and quota p
         expect(macResult.windows[0]?.usedPercent).toBeCloseTo(40, 5);
         expect(yield* macUsage.accountEmail).toBe("keychain@example.com");
         expect(seenEnvs.at(-1)?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+
+        // macOS custom mode without a file token must NOT fall back to the host Keychain!
+        const customMacDir = path.join(root, "custom-mac-dir", "antigravity-cli");
+        yield* fs.makeDirectory(customMacDir, { recursive: true });
+        const customMacUsage = yield* makeAntigravityUsageProbe({
+          profileDirectory: path.join(root, "t3-custom-mac-profile"),
+          appDataDirectory: customMacDir,
+          managesProfileConfig: false,
+          storageMode: "custom",
+          userHome: path.join(root, "mac-home"),
+          authMethod: "oauth-personal",
+          environment: {},
+          executable: Effect.succeed({ executablePath: "/usr/local/bin/agy", version: "1.6.4" }),
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, mockSpawner),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+        const customMacResult = yield* customMacUsage.probe;
+        expect(customMacResult.windows).toEqual([]);
+        expect(yield* customMacUsage.accountEmail).toBeUndefined();
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))),
   );
 });
@@ -1298,6 +1332,171 @@ describe("End-to-end Antigravity HistorySync, PreResumeSync, Purge inspection, a
             ceiling: yield* DateTime.now,
           });
           expect(blockedPreResume.blocked).toBe(true);
+
+          // Regression (Cross-Review #1 & #2): simulate a `writeBeforeStart` blocked `failed` run (ordinal 6,
+          // `startedAt: null`, no `providerTurn`, never sent to `agy`) AND a `rolled_back` run (ordinal 7) in SQLite.
+          // Once official CLI finishes turn 6, T3 must NOT falsely mark the thread `diverged` and must skip
+          // occupied ordinals 6 & 7 without `SQLITE_CONSTRAINT_UNIQUE`!
+          const blockedRunTime = DateTime.makeUnsafe(DateTime.toEpochMillis(t2End) + 50_000);
+          const blockedFailedRunId = RunId.make("run-blocked-before-start");
+          const rolledBackRunId = RunId.make("run-rolled-back-slot");
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("ev-blocked-msg"),
+                type: "message.updated",
+                threadId,
+                runId: blockedFailedRunId,
+                occurredAt: blockedRunTime,
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: MessageId.make("msg-blocked-unsent"),
+                  threadId,
+                  runId: blockedFailedRunId,
+                  nodeId: null,
+                  role: "user",
+                  text: "Unsent T3 prompt while CLI was busy",
+                  attachments: [],
+                  streaming: false,
+                  createdAt: blockedRunTime,
+                  updatedAt: blockedRunTime,
+                },
+              },
+              {
+                id: EventId.make("ev-blocked-run"),
+                type: "run.created",
+                threadId,
+                runId: blockedFailedRunId,
+                providerInstanceId: AGY_INSTANCE,
+                driver: AGY_DRIVER,
+                occurredAt: blockedRunTime,
+                payload: {
+                  id: blockedFailedRunId,
+                  threadId,
+                  ordinal: 6,
+                  providerInstanceId: AGY_INSTANCE,
+                  modelSelection,
+                  providerThreadId,
+                  userMessageId: MessageId.make("msg-blocked-unsent"),
+                  rootNodeId: NodeId.make("node-blocked-unsent"),
+                  activeAttemptId: null,
+                  status: "failed",
+                  requestedAt: blockedRunTime,
+                  startedAt: null,
+                  completedAt: blockedRunTime,
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
+              },
+              {
+                id: EventId.make("ev-rolled-back-msg"),
+                type: "message.updated",
+                threadId,
+                runId: rolledBackRunId,
+                occurredAt: blockedRunTime,
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: MessageId.make("msg-rolled-back"),
+                  threadId,
+                  runId: rolledBackRunId,
+                  nodeId: null,
+                  role: "user",
+                  text: "Rolled back prompt",
+                  attachments: [],
+                  streaming: false,
+                  createdAt: blockedRunTime,
+                  updatedAt: blockedRunTime,
+                },
+              },
+              {
+                id: EventId.make("ev-rolled-back-run"),
+                type: "run.created",
+                threadId,
+                runId: rolledBackRunId,
+                providerInstanceId: AGY_INSTANCE,
+                driver: AGY_DRIVER,
+                occurredAt: blockedRunTime,
+                payload: {
+                  id: rolledBackRunId,
+                  threadId,
+                  ordinal: 7,
+                  providerInstanceId: AGY_INSTANCE,
+                  modelSelection,
+                  providerThreadId,
+                  userMessageId: MessageId.make("msg-rolled-back"),
+                  rootNodeId: NodeId.make("node-rolled-back"),
+                  activeAttemptId: null,
+                  status: "rolled_back",
+                  requestedAt: blockedRunTime,
+                  startedAt: blockedRunTime,
+                  completedAt: blockedRunTime,
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
+              },
+            ],
+          });
+
+          // Official CLI finishes its new turn and becomes idle
+          yield* Effect.promise(() =>
+            createMockAgyConversationDb({
+              storeDir: sharedStoreDir,
+              sessionId: nativeSessionId,
+              workspacePath: workspaceDir,
+              steps: [
+                { idx: 0, type: 14, status: 3, text: "Head CLI turn" },
+                { idx: 1, type: 15, status: 3, text: "Head CLI answer" },
+                { idx: 2, type: 14, status: 3, text: "T3 existing turn" },
+                { idx: 3, type: 15, status: 3, text: "T3 existing answer" },
+                { idx: 4, type: 14, status: 3, text: "Middle CLI turn" },
+                { idx: 5, type: 15, status: 3, text: "Middle CLI answer" },
+                { idx: 6, type: 14, status: 3, text: "T3 second existing turn" },
+                { idx: 7, type: 15, status: 3, text: "T3 second existing answer" },
+                { idx: 8, type: 14, status: 3, text: "Tail CLI turn" },
+                { idx: 9, type: 15, status: 3, text: "Tail CLI answer" },
+                { idx: 10, type: 14, status: 3, text: "Post-block CLI turn" },
+                { idx: 11, type: 15, status: 3, text: "Post-block CLI answer" },
+              ],
+            }),
+          );
+          controls.loadedTimeline = [
+            ...controls.loadedTimeline,
+            {
+              kind: "message",
+              id: "u5",
+              role: "user",
+              text: "Post-block CLI turn",
+              cleanUserText: "Post-block CLI turn",
+              attachmentLabels: [],
+            },
+            {
+              kind: "message",
+              id: "a5",
+              role: "assistant",
+              text: "Post-block CLI answer",
+              cleanUserText: "Post-block CLI answer",
+              attachmentLabels: [],
+            },
+          ];
+
+          const postBlockSync = yield* historySync.syncThread({ threadId });
+          expect(postBlockSync).toEqual({
+            threadId,
+            status: "synced",
+            importedTurns: 1,
+          });
+          const postBlockPreResume = yield* preResumeRegistry.run({
+            threadId,
+            allowActiveRunId: RunId.make("run-next-after-idle"),
+            ceiling: yield* DateTime.now,
+          });
+          expect(postBlockPreResume.blocked).toBe(false);
+          const postBlockRecords = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+          expect(postBlockRecords.runs.map((r) => r.ordinal).sort((a, b) => a - b)).toEqual([
+            1, 2, 3, 4, 5, 6, 7, 8,
+          ]);
 
           // Test isolated -> shared migration, conflict detection, and rollback preserving post-migration CLI edits!
           yield* settingsService.updateProviderInstance({

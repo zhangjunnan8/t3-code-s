@@ -75,6 +75,7 @@ const removedEnvironmentKeys = new Set([
   "AGY_ACP_CCPA_PROJECT",
   "AGY_ACP_ENABLE_OAUTH",
   "GEMINI_HOME",
+  "GEMINI_CLI_HOME",
   "AGY_ACP_FORCE_FILE_STORAGE",
   "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
   "AGY_CLI_DISABLE_AUTO_UPDATE",
@@ -845,11 +846,25 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
           );
       }
     }
-    if (
-      auth.authMethod !== "oauth-personal" ||
-      auth.gcpProject.length > 0 ||
-      auth.gcpLocation.length > 0
-    ) {
+    // In `shared` mode (or if `custom` points to `~/.gemini/antigravity-cli`), preserve official
+    // `settings.json` byte-for-byte for default `oauth-personal` and env-var-only API key modes;
+    // only merge `auth` / `gcp` non-destructively when `oauth-business` or GCP project/location requires it.
+    const officialAcpDir = path.resolve(path.join(userHome, ".gemini", "antigravity-cli"));
+    const isOfficialSharedDir = input.layout?.mode === "shared" || acpDirectory === officialAcpDir;
+    const isEnvOnlyApiKeyAuth =
+      auth.authMethod === "gemini-api-key" ||
+      (auth.authMethod === "agent-platform" &&
+        auth.gcpProject.length === 0 &&
+        auth.gcpLocation.length === 0);
+    const requiresSettingsMerge = isOfficialSharedDir
+      ? (auth.authMethod === "oauth-business" ||
+          auth.gcpProject.length > 0 ||
+          auth.gcpLocation.length > 0) &&
+        !isEnvOnlyApiKeyAuth
+      : auth.authMethod !== "oauth-personal" ||
+        auth.gcpProject.length > 0 ||
+        auth.gcpLocation.length > 0;
+    if (requiresSettingsMerge) {
       // Preserve all existing official CLI settings keys (`agentMode`, `sharedServer`, etc.) and only merge `auth`/`gcp`.
       const settingsPath = path.join(acpDirectory, "settings.json");
       const existingRaw = yield* fs

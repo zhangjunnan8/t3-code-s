@@ -133,15 +133,28 @@ export async function prepareAntigravityDeletion(input: {
     try {
       await NodeFSP.mkdir(gemini);
       await NodeFSP.symlink(store, link, input.platform === "win32" ? "junction" : "dir");
+      const strippedEnv: NodeJS.ProcessEnv = {};
+      for (const [key, value] of Object.entries(input.environment)) {
+        const upper = key.toUpperCase();
+        if (
+          upper !== "HOME" &&
+          upper !== "USERPROFILE" &&
+          upper !== "GEMINI_HOME" &&
+          upper !== "GEMINI_CLI_HOME"
+        ) {
+          strippedEnv[key] = value;
+        }
+      }
       const run = async (flag: string) => {
         try {
           return (
             await execFile(input.executable, ["conversations", "clean", flag, id], {
               env: {
-                ...input.environment,
+                ...strippedEnv,
                 HOME: home,
                 USERPROFILE: home,
                 GEMINI_HOME: gemini,
+                GEMINI_CLI_HOME: home,
                 AGY_CLI_DISABLE_AUTO_UPDATE: "true",
               },
               cwd: input.cwd,

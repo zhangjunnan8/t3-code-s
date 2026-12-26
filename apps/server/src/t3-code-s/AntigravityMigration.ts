@@ -467,13 +467,26 @@ const make = Effect.gen(function* () {
 
         // 3. Optional official CLI verification if `agy` is configured or on PATH.
         const agyCmd = agyConfig.binaryPath.trim() || "agy";
+        const strippedEnv: NodeJS.ProcessEnv = {};
+        for (const [key, value] of Object.entries(envRecord)) {
+          const upper = key.toUpperCase();
+          if (
+            upper !== "HOME" &&
+            upper !== "USERPROFILE" &&
+            upper !== "GEMINI_HOME" &&
+            upper !== "GEMINI_CLI_HOME"
+          ) {
+            strippedEnv[key] = value;
+          }
+        }
         try {
           const { stdout } = await execFile(agyCmd, ["conversations", "list", "--limit", "0"], {
             env: {
-              ...envRecord,
+              ...strippedEnv,
               HOME: userHome,
               USERPROFILE: userHome,
               GEMINI_HOME: sharedLayout.geminiHome,
+              GEMINI_CLI_HOME: userHome,
               AGY_CLI_DISABLE_AUTO_UPDATE: "true",
             },
             cwd: targetDir,

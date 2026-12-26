@@ -948,28 +948,54 @@ const make = Effect.gen(function* () {
     const threadId = input.threadId;
     const fail = (reason: T3CodeSPurgeError["reason"], detail: string) =>
       new T3CodeSPurgeError({ threadId, reason, detail });
-    const records = yield* orchestrator
-      .getThreadRecords(threadId, ["providerThreads", "providerTurns"])
-      .pipe(Effect.mapError(() => fail("not_found", "This thread no longer exists.")));
-    if (records.thread.deletedAt !== null) {
-      return yield* fail("not_found", "This thread was already deleted.");
-    }
+    const collectForCascade = Effect.fn("T3CodeSThreadPurge.collectCascadePurgeRecords")(function* (
+      childIds: ReadonlyArray<ThreadId>,
+    ) {
+      const rootRecords = yield* orchestrator
+        .getThreadRecords(threadId, ["providerThreads", "providerTurns"])
+        .pipe(Effect.mapError(() => fail("not_found", "This thread no longer exists.")));
+      if (rootRecords.thread.deletedAt !== null) {
+        return yield* fail("not_found", "This thread was already deleted.");
+      }
+      const allRecordSets = [rootRecords];
+      for (const childId of childIds) {
+        if (childId === threadId) continue;
+        const childRecords = yield* orchestrator
+          .getThreadRecords(childId, ["providerThreads", "providerTurns"])
+          .pipe(Effect.option);
+        if (Option.isSome(childRecords) && childRecords.value.thread.deletedAt === null) {
+          allRecordSets.push(childRecords.value);
+        }
+      }
+      return allRecordSets;
+    });
+    const allRecordSets = orchestrator.withThreadDeletion
+      ? yield* orchestrator
+          .withThreadDeletion(threadId, (childIds) => collectForCascade(childIds))
+          .pipe(
+            Effect.mapError((cause) =>
+              isPurgeError(cause) ? cause : fail("failed", describe(cause)),
+            ),
+          )
+      : yield* collectForCascade([]);
     const currentSettings = Option.isSome(settingsOption)
       ? yield* settingsOption.value.getSettings.pipe(Effect.option)
       : Option.none();
     const seen = new Set<string>();
     const bindings: Array<T3CodeSInspectPurgeBinding> = [];
-    const candidateProviders = records.providerThreads.flatMap((provider) => [
-      provider,
-      ...records.providerTurns
-        .filter(
-          (turn) =>
-            turn.providerThreadId === provider.id &&
-            turn.nativeThreadRef?.nativeId &&
-            turn.nativeThreadRef.nativeId !== provider.nativeThreadRef?.nativeId,
-        )
-        .map((turn) => ({ ...provider, nativeThreadRef: turn.nativeThreadRef! })),
-    ]);
+    const candidateProviders = allRecordSets.flatMap((records) =>
+      records.providerThreads.flatMap((provider) => [
+        provider,
+        ...records.providerTurns
+          .filter(
+            (turn) =>
+              turn.providerThreadId === provider.id &&
+              turn.nativeThreadRef?.nativeId &&
+              turn.nativeThreadRef.nativeId !== provider.nativeThreadRef?.nativeId,
+          )
+          .map((turn) => ({ ...provider, nativeThreadRef: turn.nativeThreadRef! })),
+      ]),
+    );
 
     for (const providerThread of candidateProviders) {
       const nativeThreadId = providerThread.nativeThreadRef?.nativeId;

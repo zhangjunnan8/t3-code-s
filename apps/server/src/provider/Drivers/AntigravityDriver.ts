@@ -1134,6 +1134,7 @@ export const AntigravityDriver: ProviderDriver<
       profileDirectory,
       appDataDirectory: layout.appDataDirectory,
       managesProfileConfig: layout.managesProfileConfig,
+      storageMode: settings.storageMode,
       userHome,
       authMethod: auth.authMethod,
       environment: processEnvironment,

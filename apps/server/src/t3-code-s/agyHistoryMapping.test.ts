@@ -518,4 +518,114 @@ describe("parseAgyHistoryThread & planAgyHistorySync", () => {
     });
     expect(planAgyHistorySync({ agyThread, existingTurns: [existing] }).kind).toBe("diverged");
   });
+
+  it("skips reserved run, provider-turn, and turn-item ordinals occupied by rolled_back or unsent failed runs", () => {
+    const agyThread = parseAgyHistoryThread({
+      sessionId: SESSION_ID,
+      snapshot: {
+        messages: [],
+        providerPayload: {
+          loadedTimeline: [
+            {
+              kind: "message",
+              id: "u0",
+              role: "user",
+              text: "Head CLI turn",
+              cleanUserText: "Head CLI turn",
+              attachmentLabels: [],
+            },
+            {
+              kind: "message",
+              id: "a0",
+              role: "assistant",
+              text: "Head CLI reply",
+              cleanUserText: "Head CLI reply",
+              attachmentLabels: [],
+            },
+            {
+              kind: "message",
+              id: "u1",
+              role: "user",
+              text: "Existing T3 turn",
+              cleanUserText: "Existing T3 turn",
+              attachmentLabels: [],
+            },
+            {
+              kind: "message",
+              id: "a1",
+              role: "assistant",
+              text: "Existing T3 reply",
+              cleanUserText: "Existing T3 reply",
+              attachmentLabels: [],
+            },
+            {
+              kind: "message",
+              id: "u2",
+              role: "user",
+              text: "Tail CLI turn",
+              cleanUserText: "Tail CLI turn",
+              attachmentLabels: [],
+            },
+            {
+              kind: "message",
+              id: "a2",
+              role: "assistant",
+              text: "Tail CLI reply",
+              cleanUserText: "Tail CLI reply",
+              attachmentLabels: [],
+            },
+          ],
+        },
+      },
+      userStepIndices: [0, 2, 4],
+    });
+
+    // Suppose ordinal 1 is occupied by a rolled_back run, existing turn is at ordinal 2, and ordinal 3 is an unsent failed run!
+    const existing = makeExistingTurn({
+      ordinal: 2,
+      userText: "Existing T3 turn",
+      assistantText: "Existing T3 reply",
+      startMs: 10_000,
+      endMs: 20_000,
+    });
+    const plan = planAgyHistorySync({ agyThread, existingTurns: [existing] });
+    expect(plan).toEqual({
+      kind: "sync",
+      matchedNativeIndices: [1],
+      missingNativeIndices: [0, 2],
+    });
+    if (plan.kind !== "sync") throw new Error("expected sync");
+
+    const events = agyHistoryEvents({
+      threadId: THREAD_ID,
+      providerInstanceId: INSTANCE_ID,
+      modelSelection: MODEL_SELECTION,
+      providerThread: makeProviderThread(),
+      agyThread,
+      existingTurns: [existing],
+      matchedNativeIndices: plan.matchedNativeIndices,
+      reservedRunOrdinals: new Set([1, 3]),
+      reservedProviderTurnOrdinals: new Set([1]),
+      reservedTurnItemOrdinals: new Set([1, 2, 5]),
+      now: DateTime.makeUnsafe(30_000),
+    });
+
+    const runOrds = events
+      .filter((event) => event.type === "run.updated" || event.type === "run.created")
+      .map((event) => [event.type, event.payload.ordinal]);
+    // Reserved {1, 3} skipped: head gets 2, existing shifts 2 -> 4 (skipping 3!), tail gets 5!
+    expect(runOrds).toEqual([
+      ["run.updated", 4],
+      ["run.created", 2],
+      ["run.created", 5],
+    ]);
+
+    const itemOrds = events
+      .filter((event) => event.type === "turn-item.updated")
+      .map((event) => event.payload.ordinal);
+    for (const reserved of [1, 2, 5]) {
+      expect(itemOrds).not.toContain(reserved);
+    }
+    expect(new Set(itemOrds).size).toBe(itemOrds.length);
+  });
 });

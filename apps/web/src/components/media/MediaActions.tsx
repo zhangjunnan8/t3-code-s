@@ -89,7 +89,7 @@ export function useMediaActions(source: MediaActionSource) {
     reportFailure: false,
     refresh: true,
   });
-  const actionUrl = async () => {
+  const resolveMediaAssetUrl = async (forAttachmentDownload: boolean) => {
     assertCanReadMedia();
     if (!source.asset) {
       if (!source.src) {
@@ -97,7 +97,14 @@ export function useMediaActions(source: MediaActionSource) {
       }
       return source.src;
     }
-    const { environmentId, resource } = source.asset;
+    const { environmentId, resource: baseResource } = source.asset;
+    const resource =
+      forAttachmentDownload &&
+      (baseResource._tag === "media-file" ||
+        baseResource._tag === "draft-workspace-file" ||
+        baseResource._tag === "attachment")
+        ? { ...baseResource, disposition: "attachment" as const }
+        : baseResource;
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("Reconnect to this environment and try again.")));
     const result = await createAssetUrl({ environmentId, input: { resource } });
@@ -107,6 +114,8 @@ export function useMediaActions(source: MediaActionSource) {
     if (!url) throw new Error(m(msg("The environment returned an invalid media URL.")));
     return url;
   };
+  const actionUrl = () => resolveMediaAssetUrl(false);
+  const downloadActionUrl = () => resolveMediaAssetUrl(true);
   const save = async (options?: { readonly onStartDownload?: () => void }) => {
     assertCanReadMedia();
     const name = mediaFileName(source);
@@ -123,17 +132,17 @@ export function useMediaActions(source: MediaActionSource) {
         targetKey,
         fileName: name,
         messages: m,
-        resolveUrl: actionUrl,
+        resolveUrl: downloadActionUrl,
         action: async (decision) => {
           options?.onStartDownload?.();
-          const url = decision.resolvedUrl ?? (await actionUrl());
+          const url = decision.resolvedUrl ?? (await downloadActionUrl());
           await downloadMedia(url, name);
         },
       });
       return;
     }
     options?.onStartDownload?.();
-    await downloadMedia(await actionUrl(), name);
+    await downloadMedia(await downloadActionUrl(), name);
   };
   const copyImage = async () => {
     assertCanReadMedia();
@@ -178,7 +187,7 @@ export function useMediaActions(source: MediaActionSource) {
       source.asset?.environmentId ?? null,
       async () => ({
         path: source.reference?.kind === "file" ? source.reference.path : null,
-        url: await actionUrl(),
+        url: await downloadActionUrl(),
         name,
       }),
       { fileName: name, targetKey },
