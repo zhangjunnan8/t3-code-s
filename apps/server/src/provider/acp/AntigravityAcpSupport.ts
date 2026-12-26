@@ -315,7 +315,9 @@ function resolveAntigravityModel(input: {
   readonly model: string | null | undefined;
   readonly defaultModel?: string | undefined;
 }): string | undefined {
-  if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
+  if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL && input.model !== "default") {
+    return input.model;
+  }
   if (!input.defaultModel) return undefined;
   const listed = antigravityModelOptions(input.configOptions).map((option) => option.value);
   // A 1.3 ID also sets a thinking level, so the alias selects the family the picker shows.

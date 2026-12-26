@@ -262,7 +262,7 @@ describe("applyAntigravityAcpModelSelection", () => {
     }),
   );
 
-  it.effect.each([undefined, ANTIGRAVITY_DEFAULT_MODEL])(
+  it.effect.each([undefined, ANTIGRAVITY_DEFAULT_MODEL, "default"])(
     "uses the native default for %s without sending an internal model ID",
     (requestedModel) =>
       Effect.gen(function* () {

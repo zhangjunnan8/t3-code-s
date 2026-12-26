@@ -19,6 +19,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type {
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -675,8 +676,10 @@ describe("End-to-end Antigravity HistorySync, PreResumeSync, Purge inspection, a
         const nativeSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
         const controls: {
           loadedTimeline: Array<unknown>;
+          openedSnapshotModels: Array<string>;
         } = {
           loadedTimeline: [],
+          openedSnapshotModels: [],
         };
 
         const layerConfig = ServerConfig.layerTest(workspaceDir, { prefix: "t3s-agy-cfg-" });
@@ -713,39 +716,52 @@ describe("End-to-end Antigravity HistorySync, PreResumeSync, Purge inspection, a
                     getCapabilities: () => Effect.succeed(TEST_CAPABILITIES),
                     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
                     openSession: (openInput) =>
-                      Effect.succeed({
-                        instanceId: AGY_INSTANCE,
-                        driver: AGY_DRIVER,
-                        providerSessionId: openInput.providerSessionId,
-                        providerSession: {
-                          id: openInput.providerSessionId,
-                          instanceId: AGY_INSTANCE,
-                          driver: AGY_DRIVER,
-                          threadId: openInput.threadId,
-                          status: "ready",
-                          createdAt: DateTime.makeUnsafe(0),
-                          updatedAt: DateTime.makeUnsafe(0),
-                        } as never,
-                        events: Stream.empty,
-                        ensureThread: () => Effect.die("unused"),
-                        resumeThread: () => Effect.die("unused"),
-                        startTurn: () => Effect.die("unused"),
-                        steerTurn: () => Effect.die("unused"),
-                        interruptTurn: () => Effect.die("unused"),
-                        respondToRuntimeRequest: () => Effect.die("unused"),
-                        rollbackThread: () => Effect.die("unused"),
-                        forkThread: () => Effect.die("unused"),
-                        readThreadSnapshot: ({ providerThread }) =>
-                          Effect.sync(() => ({
-                            providerThread,
-                            messages: [],
-                            runtimeRequests: [],
-                            providerPayload: {
-                              sessionId: providerThread.nativeThreadRef?.nativeId ?? "",
-                              loadedTimeline: controls.loadedTimeline,
-                            },
-                          })),
-                      } satisfies ProviderAdapter.ProviderAdapterSessionRuntime),
+                      openInput.modelSelection.model !== ANTIGRAVITY_DEFAULT_MODEL
+                        ? Effect.fail(
+                            new ProviderAdapter.ProviderAdapterOpenSessionError({
+                              driver: AGY_DRIVER,
+                              providerSessionId: openInput.providerSessionId,
+                              cause: new Error(
+                                `Snapshot open must use ${ANTIGRAVITY_DEFAULT_MODEL}, got ${openInput.modelSelection.model}`,
+                              ),
+                            }),
+                          )
+                        : Effect.sync(() => {
+                            controls.openedSnapshotModels.push(openInput.modelSelection.model);
+                            return {
+                              instanceId: AGY_INSTANCE,
+                              driver: AGY_DRIVER,
+                              providerSessionId: openInput.providerSessionId,
+                              providerSession: {
+                                id: openInput.providerSessionId,
+                                instanceId: AGY_INSTANCE,
+                                driver: AGY_DRIVER,
+                                threadId: openInput.threadId,
+                                status: "ready",
+                                createdAt: DateTime.makeUnsafe(0),
+                                updatedAt: DateTime.makeUnsafe(0),
+                              } as never,
+                              events: Stream.empty,
+                              ensureThread: () => Effect.die("unused"),
+                              resumeThread: () => Effect.die("unused"),
+                              startTurn: () => Effect.die("unused"),
+                              steerTurn: () => Effect.die("unused"),
+                              interruptTurn: () => Effect.die("unused"),
+                              respondToRuntimeRequest: () => Effect.die("unused"),
+                              rollbackThread: () => Effect.die("unused"),
+                              forkThread: () => Effect.die("unused"),
+                              readThreadSnapshot: ({ providerThread }) =>
+                                Effect.sync(() => ({
+                                  providerThread,
+                                  messages: [],
+                                  runtimeRequests: [],
+                                  providerPayload: {
+                                    sessionId: providerThread.nativeThreadRef?.nativeId ?? "",
+                                    loadedTimeline: controls.loadedTimeline,
+                                  },
+                                })),
+                            } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
+                          }),
                   }),
                 ),
             });
@@ -1652,6 +1668,10 @@ describe("End-to-end Antigravity HistorySync, PreResumeSync, Purge inspection, a
             manifestPath: migrated.manifestPath,
           });
           expect(rolledBack.restoredStorageMode).toBe("isolated");
+          expect(controls.openedSnapshotModels.length).toBeGreaterThan(0);
+          expect(controls.openedSnapshotModels.every((m) => m === ANTIGRAVITY_DEFAULT_MODEL)).toBe(
+            true,
+          );
           expect(rolledBack.removedFromSharedSessionIds).toEqual([migSessionCopy]);
           expect(rolledBack.preservedModifiedInSharedSessionIds).toEqual([migSessionModifiedAfter]);
           expect(

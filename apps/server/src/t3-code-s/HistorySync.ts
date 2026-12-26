@@ -4,6 +4,7 @@
  * before Antigravity `session/resume`, and on request from the UI.
  */
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ProviderThread,
@@ -76,12 +77,29 @@ const isSyncError = Schema.is(T3CodeSSyncError);
 const decodeAntigravitySettings = Schema.decodeUnknownSync(AntigravitySettings);
 
 const describe = (cause: unknown): string => {
-  if (cause instanceof Error && cause.message) return cause.message;
-  if (typeof cause === "object" && cause !== null && "message" in cause) {
-    const message = (cause as { readonly message?: unknown }).message;
-    if (typeof message === "string" && message !== "") return message;
+  const parts: Array<string> = [];
+  let current: unknown = cause;
+  for (let depth = 0; depth < 5 && current !== undefined && current !== null; depth++) {
+    let text: string | undefined;
+    if (current instanceof Error && current.message) {
+      text = current.message;
+    } else if (typeof current === "object") {
+      const record = current as { readonly message?: unknown; readonly detail?: unknown };
+      if (typeof record.message === "string" && record.message !== "") {
+        text = record.message;
+      } else if (typeof record.detail === "string" && record.detail !== "") {
+        text = record.detail;
+      }
+    }
+    if (text !== undefined && !parts.includes(text)) {
+      parts.push(text);
+    }
+    current =
+      typeof current === "object" && current !== null && "cause" in current
+        ? (current as { readonly cause?: unknown }).cause
+        : undefined;
   }
-  return String(cause);
+  return parts.length > 0 ? parts.join(": ") : String(cause);
 };
 
 interface SyncCandidate {
@@ -389,7 +407,10 @@ const make = Effect.gen(function* () {
         const session = yield* adapter.openSession({
           threadId: candidate.thread.id,
           providerSessionId,
-          modelSelection: candidate.thread.modelSelection,
+          modelSelection: {
+            instanceId,
+            model: ANTIGRAVITY_DEFAULT_MODEL,
+          },
           runtimePolicy: {
             runtimeMode: "approval-required",
             interactionMode: "default",

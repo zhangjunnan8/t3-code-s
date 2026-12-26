@@ -8,6 +8,7 @@ import {
   type AcpRegistryListSessionsResult,
 } from "@t3tools/contracts/acpRegistry";
 import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { Project } from "@t3tools/contracts/project";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -268,7 +269,7 @@ const make = Effect.gen(function* () {
     const model =
       provider?.models.find((candidate) => candidate.isDefault)?.slug ??
       provider?.models[0]?.slug ??
-      "default";
+      (instance.driverKind === "antigravity" ? ANTIGRAVITY_DEFAULT_MODEL : "default");
     const commandId = CommandId.make(yield* random.uuidV4());
     const launched = yield* Effect.result(
       startup.enqueueCommand(
