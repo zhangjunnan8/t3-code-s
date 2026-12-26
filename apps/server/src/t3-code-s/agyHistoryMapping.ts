@@ -465,6 +465,7 @@ export function planAgyHistorySync(input: {
   for (let j = 0; j < existingTurns.length; j += 1) {
     const ref = existingTurns[j]!.nativeTurnId;
     if (!ref || !ref.startsWith("agy-turn:")) continue;
+    if (agyThread.stepCountMismatch && ref.includes(":step:")) continue;
     const pos = nativeByAnchor.get(ref);
     if (pos === undefined || pos <= lastAnchorPos) {
       return {

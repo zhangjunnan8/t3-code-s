@@ -5404,6 +5404,8 @@ describe("AcpAdapter", () => {
         let loadCalls = 0;
         const acp = yield* openAcpHarness({
           initialNativeThreadId: "resumed-agy-session",
+          continuation: true,
+          flavor: { enablePostSettleContinuation: true },
           runtime: {
             sessionId: "resumed-agy-session",
             initializeResult: acpInit({
@@ -5416,8 +5418,12 @@ describe("AcpAdapter", () => {
               }),
             onLoadSession: Effect.fn("resumedSnapshot.onLoadSession")(function* (id, _opts, ctrl) {
               loadCalls += 1;
-              yield* ctrl.emitSessionUpdate(u.user("CLI turn 1"), id, { isReplay: true });
-              yield* ctrl.emitSessionUpdate(u.msg("CLI answer 1"), id, { isReplay: true });
+              // Real `agy 1.6+` `session/load` chunks omit `_meta.isReplay`; they must still
+              // populate `snapshot` instead of being swallowed by `bufferPostSettleWake`.
+              yield* ctrl.emitSessionUpdate(u.user("CLI turn 1"), id);
+              yield* ctrl.emitSessionUpdate(u.msg("CLI answer 1", "step-1"), id);
+              yield* ctrl.emitSessionUpdate(u.user("CLI turn 2"), id);
+              yield* ctrl.emitSessionUpdate(u.msg("CLI answer 2", "step-4"), id);
               return acpStartResult(id);
             }),
           },
@@ -5430,7 +5436,12 @@ describe("AcpAdapter", () => {
         assert.equal(loadCalls, 1);
         assert.deepEqual(
           first.messages.map((m) => `${m.role}:${m.text}`),
-          ["user:CLI turn 1", "assistant:CLI answer 1"],
+          [
+            "user:CLI turn 1",
+            "assistant:CLI answer 1",
+            "user:CLI turn 2",
+            "assistant:CLI answer 2",
+          ],
         );
 
         const second = yield* acp.harness.session.readThreadSnapshot({
@@ -5439,7 +5450,12 @@ describe("AcpAdapter", () => {
         assert.equal(loadCalls, 1);
         assert.deepEqual(
           second.messages.map((m) => `${m.role}:${m.text}`),
-          ["user:CLI turn 1", "assistant:CLI answer 1"],
+          [
+            "user:CLI turn 1",
+            "assistant:CLI answer 1",
+            "user:CLI turn 2",
+            "assistant:CLI answer 2",
+          ],
         );
       }).pipe(Effect.provide(layerTest)),
   );

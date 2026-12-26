@@ -8100,6 +8100,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* publishProviderThreadState(notification.sessionId, context);
             return;
           }
+          // Agents such as Antigravity replay `session/load` chunks without `_meta.isReplay`;
+          // never treat active `session/load` replay as a post-settle continuation wake.
+          if (context === null && (yield* Ref.get(loadingSessionId)) === notification.sessionId) {
+            yield* recordLoadedHistory(notification);
+            return;
+          }
           if (yield* followNativeChild(notification, context)) return;
           if (
             followsAgentWorkState &&
