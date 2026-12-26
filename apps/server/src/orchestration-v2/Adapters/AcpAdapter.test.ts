@@ -5396,4 +5396,51 @@ describe("AcpAdapter", () => {
       );
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "calls session/load on readThreadSnapshot when startup attached via session/resume without history replay",
+    () =>
+      Effect.gen(function* () {
+        let loadCalls = 0;
+        const acp = yield* openAcpHarness({
+          initialNativeThreadId: "resumed-agy-session",
+          runtime: {
+            sessionId: "resumed-agy-session",
+            initializeResult: acpInit({
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+            }),
+            onStart: () =>
+              Effect.succeed({
+                ...acpStartResult("resumed-agy-session"),
+                resumedWithoutHistoryReplay: true,
+              }),
+            onLoadSession: Effect.fn("resumedSnapshot.onLoadSession")(function* (id, _opts, ctrl) {
+              loadCalls += 1;
+              yield* ctrl.emitSessionUpdate(u.user("CLI turn 1"), id, { isReplay: true });
+              yield* ctrl.emitSessionUpdate(u.msg("CLI answer 1"), id, { isReplay: true });
+              return acpStartResult(id);
+            }),
+          },
+        });
+
+        assert.equal(loadCalls, 0);
+        const first = yield* acp.harness.session.readThreadSnapshot({
+          providerThread: acp.thread.currentProviderThread(),
+        });
+        assert.equal(loadCalls, 1);
+        assert.deepEqual(
+          first.messages.map((m) => `${m.role}:${m.text}`),
+          ["user:CLI turn 1", "assistant:CLI answer 1"],
+        );
+
+        const second = yield* acp.harness.session.readThreadSnapshot({
+          providerThread: acp.thread.currentProviderThread(),
+        });
+        assert.equal(loadCalls, 1);
+        assert.deepEqual(
+          second.messages.map((m) => `${m.role}:${m.text}`),
+          ["user:CLI turn 1", "assistant:CLI answer 1"],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
