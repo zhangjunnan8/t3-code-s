@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
+import { isT3CodeSVersion, T3_CODE_S_RELEASES_URL } from "@t3tools/shared/t3CodeSUpdates";
 import * as Schema from "effect/Schema";
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
@@ -241,15 +242,21 @@ export async function confirmAndInstallLocalUpdate(
 function ManualUpdateNotice({
   version,
   channel,
+  currentVersion,
 }: {
   version: string;
   channel: DesktopUpdateState["channel"];
+  currentVersion: string;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
   const title = gt`Update ${{ version }} available`;
+  const downloadUrl =
+    isT3CodeSVersion(currentVersion) || isT3CodeSVersion(version)
+      ? T3_CODE_S_RELEASES_URL
+      : desktopDownloadPage(channel);
   return (
     <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
       <Popover>
@@ -271,10 +278,7 @@ function ManualUpdateNotice({
             <Button size="sm" variant="ghost" onClick={() => dismiss(version)}>
               <T>Dismiss</T>
             </Button>
-            <Button
-              size="sm"
-              onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage(channel))}
-            >
+            <Button size="sm" onClick={() => void ensureLocalApi().shell.openExternal(downloadUrl)}>
               <T>Open downloads</T>
             </Button>
           </div>
@@ -722,7 +726,11 @@ function SidebarUpdateControl() {
   return (
     <>
       {manualVersion && state && !run ? (
-        <ManualUpdateNotice version={manualVersion} channel={state.channel} />
+        <ManualUpdateNotice
+          version={manualVersion}
+          channel={state.channel}
+          currentVersion={state.currentVersion}
+        />
       ) : null}
       {control}
       {confirmDialog}

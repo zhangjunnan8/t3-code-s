@@ -10,7 +10,6 @@ import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -18,7 +17,6 @@ import { useRef, useState } from "react";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AgentFeedbackMode,
   IDLE_COMPACTION_MODES,
   globalIdleCompaction,
   DEFAULT_UNIFIED_SETTINGS,
@@ -43,6 +41,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import { isT3CodeSVersion, T3_CODE_S_RELEASES_URL } from "@t3tools/shared/t3CodeSUpdates";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -237,7 +236,9 @@ function AboutVersionSection() {
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
     if (action === "download") {
-      void downloadLocalUpdate(bridge, { notifyDownloaded: false });
+      void downloadLocalUpdate(bridge, {
+        notifyDownloaded: updateState?.installationMode === "manual-dmg",
+      });
       return;
     }
 
@@ -295,7 +296,11 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
+  const manualDmg = updateState?.installationMode === "manual-dmg";
+  const actionLabel: Record<string, string> = {
+    download: manualDmg ? gt`Download DMG` : gt`Download`,
+    install: manualDmg ? gt`Show in Downloads` : gt`Install`,
+  };
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -304,28 +309,33 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
-  const description =
-    updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
-      <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
-        <Button
-          size="xs"
-          variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
-        >
-          <T>Open downloads</T>
-        </Button>
-      </>
-    ) : updateState?.enabled === false && disabledReason === null ? (
-      messages(manualUpdateGuidance)
-    ) : action === "download" || action === "install" ? (
-      gt`Update available.`
-    ) : (
-      (disabledReason ?? gt`Current version of the application.`)
-    );
+  const description = manualDmg ? (
+    gt`Updates are saved to Downloads as a DMG. Open the disk image and replace T3 Code S manually.`
+  ) : updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+    <>
+      {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+      {messages(manualUpdateGuidance)}{" "}
+      <Button
+        size="xs"
+        variant="link"
+        onClick={() =>
+          void ensureLocalApi().shell.openExternal(
+            isT3CodeSVersion(updateState.currentVersion)
+              ? T3_CODE_S_RELEASES_URL
+              : desktopDownloadPage(updateState.channel),
+          )
+        }
+      >
+        <T>Open downloads</T>
+      </Button>
+    </>
+  ) : updateState?.enabled === false && disabledReason === null ? (
+    messages(manualUpdateGuidance)
+  ) : action === "download" || action === "install" ? (
+    gt`Update available.`
+  ) : (
+    (disabledReason ?? gt`Current version of the application.`)
+  );
 
   return (
     <>
@@ -352,7 +362,9 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge ? (
+      {hasDesktopBridge && isT3CodeSVersion(APP_VERSION) && updateState?.enabled ? (
+        <SettingsRow {...setting("update-track")} control={<span>T3 Code S</span>} />
+      ) : hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}
           description={
@@ -2575,30 +2587,13 @@ export function ThreadsSettingsPanel() {
   );
 }
 
-const AGENT_FEEDBACK_MODES = AgentFeedbackMode.literals;
-const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
-  off: msg("Off"),
-  "on-request": msg("When I ask"),
-  auto: msg("Automatic"),
-};
-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the T3 team."),
-  "on-request": msg(
-    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
-  ),
-  auto: msg(
-    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
-  ),
-};
+const AGENT_FEEDBACK_OFF_LABEL = msg("Off");
 
 function AgentFeedbackRow() {
   const searchableSetting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
   const m = useMessages();
-  const mixed = useScopedSettingsMixed(["agentFeedback"]);
   if (
     scope.kind === "project" ||
     scope.kind === "checkout" ||
@@ -2613,35 +2608,20 @@ function AgentFeedbackRow() {
       serverScoped
       {...searchableSetting("agent-feedback")}
       settingKeys={["agentFeedback"]}
-      description={
-        mixed
-          ? gt`The selected machines use different agent feedback modes.`
-          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
-      }
+      description={gt`T3 Code S does not collect or upload usage data.`}
       control={
-        <Select
-          value={mixed ? null : settings.agentFeedback.mode}
-          onValueChange={(mode) => {
-            if (mode !== null) updateSettings({ agentFeedback: { mode } });
-          }}
-        >
-          <div className="w-full sm:w-40">
-            <SelectTrigger size="sm" aria-label={gt`Agent feedback`}>
-              <SelectValue>
-                {(mode: AgentFeedbackMode | null) =>
-                  mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
-                }
-              </SelectValue>
+        <div className="w-full sm:w-40">
+          <Select value="off" disabled>
+            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Agent feedback`}>
+              <SelectValue>{m(AGENT_FEEDBACK_OFF_LABEL)}</SelectValue>
             </SelectTrigger>
-          </div>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {AGENT_FEEDBACK_MODES.map((mode) => (
-              <SelectItem key={mode} hideIndicator value={mode}>
-                {m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem hideIndicator value="off">
+                {m(AGENT_FEEDBACK_OFF_LABEL)}
               </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+            </SelectPopup>
+          </Select>
+        </div>
       }
     />
   );
@@ -2854,22 +2834,13 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
-              : gt`How we handle your data. ${{ telemetryOff }}`
-          }
-          control={
-            <Button
-              render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
-              size="sm"
-              variant="outline"
-            >
-              <T>View policy</T>
-            </Button>
+              ? gt`T3 Code S does not collect or upload usage data.`
+              : gt`T3 Code S does not collect or upload usage data. ${{ telemetryOff }}`
           }
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code S.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

@@ -42,9 +42,7 @@ export const TIER_DESCRIPTIONS = {
 } satisfies Record<TelemetryTier, string>;
 
 /** Shown before telemetry is turned off. */
-export const OFF_CONFIRMATION = msg(
-  "T3 Code is open source. Telemetry tells us how many people use it and which providers and models they use.",
-);
+export const OFF_CONFIRMATION = msg("T3 Code S does not collect or upload usage data.");
 
 /** A telemetry choice and when the user made it. A default nobody chose has no time. */
 export interface TelemetryChoice {

@@ -341,7 +341,7 @@ const CI_VARIABLES = [
   "APPVEYOR",
 ] as const;
 
-/** CI runs are not installs, so telemetry is off there unless a T3 Code variable says otherwise. */
+/** CI runs are not installs, so telemetry is off there unless a T3 Code S variable says otherwise. */
 const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
   CI_VARIABLES.some((name) => {
     const value = env[name]?.trim().toLowerCase();

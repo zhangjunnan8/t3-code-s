@@ -100,7 +100,26 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({
+    label,
+    description,
+    selected,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    description?: string;
+    selected: boolean;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button role="radio" aria-checked={selected} disabled={disabled} onClick={onPress}>
+      <span>{label}</span>
+      {description ? <span>{description}</span> : null}
+    </button>
+  ),
+}));
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
@@ -149,6 +168,7 @@ vi.mock("./settings-environment-filter", () => ({
 }));
 
 import {
+  SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
@@ -288,5 +308,31 @@ describe("SettingsServerControlsRouteScreen", () => {
       environmentId: "remote",
       input: { patch: { revokeCodexMcpToolApprovals: [schedule] } },
     });
+  });
+
+  it("locks agent feedback to Off and disables telemetry reporting in T3 Code S", () => {
+    const local = environment("local", "Local");
+    (
+      local.serverConfig.environment.capabilities as {
+        projectSettingsOverrides: boolean;
+        threadAutoSettlement: boolean;
+        agentFeedback?: boolean;
+      }
+    ).agentFeedback = true;
+    local.serverConfig.settings.environmentIcon = "desktop";
+    local.serverConfig.settings.agentFeedback = { mode: "auto" };
+    mocks.targets = [local];
+    act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
+
+    const offRow = [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+      (button) => button.textContent?.includes("Off"),
+    )!;
+    expect(offRow).toBeDefined();
+    expect(offRow.disabled).toBe(true);
+    expect(offRow.getAttribute("aria-checked")).toBe("true");
+    expect(container.textContent).toContain("T3 Code S does not collect or upload usage data.");
+    expect(container.textContent).not.toContain("Reports go to the T3 team");
+    act(() => offRow.click());
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
   });
 });

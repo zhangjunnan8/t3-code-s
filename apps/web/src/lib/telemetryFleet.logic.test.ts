@@ -1,6 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
 import type { ServerSetTelemetryTierInput, ServerTelemetryStatus } from "@t3tools/contracts/server";
 import type { TelemetryTier } from "@t3tools/contracts/settings";
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
@@ -9,12 +12,19 @@ import {
   createTelemetryFleet,
   fullTelemetryTargets,
   initialRaiseSelection,
+  OFF_CONFIRMATION,
   planTelemetryChange,
   planTelemetrySync,
+  reviewedRaises,
   type TelemetryChoice,
   telemetryChangeStep,
   type TelemetryHost,
   type TelemetryHostState,
+  telemetryHostsAtom,
+  telemetryHostWriter,
+  TIER_DESCRIPTIONS,
+  TIER_LABELS,
+  TIERS,
 } from "./telemetryFleet.logic.ts";
 
 const MARCH = "2026-03-01T00:00:00.000Z";
@@ -50,6 +60,21 @@ const names = (hosts: ReadonlyArray<{ readonly host: TelemetryHost }>) =>
   hosts.map(({ host: { label } }) => label);
 
 describe("planTelemetryChange", () => {
+  it("exposes T3 Code S privacy copy and tier metadata", () => {
+    expect(TIERS).toEqual(["off", "minimal", "full"]);
+    expect(Object.keys(TIER_LABELS)).toEqual(["off", "minimal", "full"]);
+    expect(Object.keys(TIER_DESCRIPTIONS)).toEqual(["off", "minimal", "full"]);
+    expect(OFF_CONFIRMATION).toContain("T3 Code S does not collect or upload usage data.");
+    expect(typeof telemetryHostsAtom).toBe("function");
+    expect(typeof telemetryHostWriter).toBe("function");
+    const registry = AtomRegistry.make();
+    const emptyAtom = telemetryHostsAtom({
+      presentationsAtom: Atom.make(new Map<EnvironmentId, EnvironmentPresentation>()),
+      sessionStateAtom: () => Atom.make(AsyncResult.initial<AuthSessionState, unknown>()),
+    });
+    expect(registry.get(emptyAtom)).toEqual([]);
+  });
+
   it("lowers every editable host and leaves the rest with a reason", () => {
     const plan = planTelemetryChange("off", [
       host("studio", "full"),
@@ -78,6 +103,8 @@ describe("planTelemetryChange", () => {
     ];
     // A paused host is never selected for the user.
     expect(fullTelemetryTargets(hosts).map(({ label }) => label)).toEqual(["studio", "mini"]);
+    expect(reviewedRaises("full", hosts).map(({ label }) => label)).toEqual(["studio", "mini"]);
+    expect(reviewedRaises("minimal", hosts).map(({ label }) => label)).toEqual(["mini"]);
     expect([...initialRaiseSelection("minimal", "off", hosts)]).toEqual(["mini"]);
     // Lowering this device selects no host to send more.
     expect([...initialRaiseSelection("minimal", "full", hosts)]).toEqual([]);

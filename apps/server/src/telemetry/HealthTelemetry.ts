@@ -116,6 +116,12 @@ export class HealthTelemetry extends Context.Service<
 
 const make = Effect.gen(function* () {
   const analytics = yield* AnalyticsService.AnalyticsService;
+  const initialStatus = yield* analytics.status;
+  if (initialStatus.effectiveTier === "off" && initialStatus.lockedBy !== undefined) {
+    return HealthTelemetry.of({
+      updateSettled: Effect.fn("HealthTelemetry.updateSettled")(() => Effect.void),
+    });
+  }
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

@@ -209,6 +209,63 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  it("prefers host t3s and refuses unconfigured official downloads for T3 Code S versions", () => {
+    const sScript = SshTunnel.buildRemoteT3RunnerScript({ archiveVersion: "0.1.18-s.1" });
+    assert.notInclude(sScript, "pingdotgg/t3code");
+    assert.notInclude(sScript, "t3.codes");
+    assert.include(sScript, "T3_RELEASE_BASE_URL=''");
+    assert.include(sScript, "https://github.com/zhangjunnan8/t3-code-s/releases");
+
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3s-ssh-runner-"));
+    try {
+      const bin = NodePath.join(root, "bin");
+      const home = NodePath.join(root, "home");
+      const curlFlag = NodePath.join(root, "curl-called");
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(home);
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "curl"),
+        `#!/bin/sh\necho called > "${curlFlag.replaceAll("\\", "/")}"\nexit 0\n`,
+        { mode: 0o755 },
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "t3"),
+        `#!/bin/sh\ncase "$1" in --version) echo "t3 v0.1.18" ;; *) echo "official t3 $*" ;; esac\n`,
+        { mode: 0o755 },
+      );
+      const runner = NodePath.join(root, "run-t3s.sh");
+      NodeFS.writeFileSync(runner, sScript);
+      const env = { HOME: home, PATH: `${bin}${NodePath.delimiter}${process.env.PATH ?? ""}` };
+
+      // Without matching t3s, fails cleanly without invoking curl against official GitHub.
+      const missing = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
+        encoding: "utf8",
+        env,
+      });
+      if (missing.error === undefined) {
+        assert.notEqual(missing.status, 0);
+        assert.include(missing.stderr, "Remote host does not have T3 Code S 0.1.18-s.1 installed.");
+        assert.isFalse(NodeFS.existsSync(curlFlag));
+
+        // With matching t3s on PATH, reuses t3s ahead of official t3.
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "t3s"),
+          `#!/bin/sh\ncase "$1" in --version) echo "t3 v0.1.18-s.1" ;; *) echo "host t3s $*" ;; esac\n`,
+          { mode: 0o755 },
+        );
+        const reused = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
+          encoding: "utf8",
+          env,
+        });
+        assert.equal(reused.status, 0);
+        assert.equal(reused.stdout, "host t3s serve\n");
+        assert.isFalse(NodeFS.existsSync(curlFlag));
+      }
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("retries when a readiness reply is cut off mid-body", async () => {
     const launch = SshTunnel.buildRemoteLaunchScript({ nodeScriptPath: "/fake/server.ts" });
     const waitReady = /node - "\$REMOTE_PORT"[^\n]*<<'NODE'\n([\s\S]*?)\nNODE\n/.exec(launch)?.[1];

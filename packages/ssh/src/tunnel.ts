@@ -8,7 +8,8 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
+import { CLI_RELEASES_PAGE_URL, cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
+import { isT3CodeSVersion, T3_CODE_S_RELEASES_URL } from "@t3tools/shared/t3CodeSUpdates";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -684,8 +685,23 @@ if [ -z "$T3_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
-T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
+if [ "@@T3_IS_S_VERSION@@" = "1" ]; then
+  T3_SYSTEM_EXECUTABLE="$(command -v t3s 2>/dev/null || true)"
+  if [ -z "$T3_SYSTEM_EXECUTABLE" ]; then
+    for T3_CANDIDATE in "$HOME/.local/bin/t3s" "/usr/local/bin/t3s" "/opt/homebrew/bin/t3s" "/usr/bin/t3s"; do
+      if [ -x "$T3_CANDIDATE" ]; then
+        T3_SYSTEM_EXECUTABLE="$T3_CANDIDATE"
+        break
+      fi
+    done
+  fi
+  if [ -z "$T3_SYSTEM_EXECUTABLE" ]; then
+    T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
+  fi
+else
+  T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
+fi
+if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && { [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ] || { [ "@@T3_IS_S_VERSION@@" = "1" ] && [ "$T3_SYSTEM_VERSION" = "t3s v$T3_ARCHIVE_VERSION" ]; }; }; then
   # A matching host-provided runtime supports platforms such as musl Linux,
   # where the portable release archive cannot run.
   exec "$T3_SYSTEM_EXECUTABLE" "$@"
@@ -694,11 +710,16 @@ fi
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
+T3_RELEASES_PAGE_URL=@@T3_RELEASES_PAGE_URL@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
 if t3_runtime_ready; then exec "$T3_RUNTIME_DIR/t3" "$@"; fi
+if [ -z "$T3_RELEASE_BASE_URL" ]; then
+  printf 'Remote host does not have T3 Code S %s installed. Install matching T3 Code S from %s on the remote host, or set T3CODE_RELEASE_BASE_URL to your release mirror.\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASES_PAGE_URL" >&2
+  exit 1
+fi
 mkdir -p "$HOME/.t3/runtime/versions"
 T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
 T3_STAGING=
@@ -729,7 +750,11 @@ if ! t3_runtime_ready; then
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
+      if [ "@@T3_IS_S_VERSION@@" = "1" ]; then
+        printf 'Could not download T3 Code S %s from %s. Install matching T3 Code S from %s on this host, or check T3CODE_RELEASE_BASE_URL.\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_RELEASES_PAGE_URL" >&2
+      else
+        printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s from %s (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_RELEASES_PAGE_URL" "$T3_ARCHIVE_VERSION" >&2
+      fi
       exit 1
     }
   }
@@ -1418,18 +1443,26 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
-  const releaseBaseUrl = cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(
-    /\/v$/u,
-    "",
-  );
+  const isSVersion = archiveVersion !== "" && isT3CodeSVersion(archiveVersion);
+  const configuredReleaseBaseUrl = input?.releaseBaseUrl?.trim() || "";
+  const releaseBaseUrl =
+    isSVersion && configuredReleaseBaseUrl === ""
+      ? ""
+      : cliReleaseDownloadBaseUrl("", configuredReleaseBaseUrl || undefined).replace(/\/v$/u, "");
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
+      T3_IS_S_VERSION: isSVersion ? "1" : "0",
       T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
-      T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
+      T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(
+        releaseBaseUrl === "" ? "" : redactConfiguredUrl(releaseBaseUrl),
+      ),
+      T3_RELEASES_PAGE_URL: shellSingleQuote(
+        isSVersion ? T3_CODE_S_RELEASES_URL : CLI_RELEASES_PAGE_URL,
+      ),
       T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
       T3_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       T3_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
