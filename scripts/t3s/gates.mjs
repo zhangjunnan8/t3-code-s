@@ -237,6 +237,7 @@ const TARGETED_WORKSPACE_TESTS = [
       "src/t3-code-s/codexHistoryMapping.test.ts",
       "src/t3-code-s/ThreadPurge.test.ts",
       "src/t3-code-s/NativeDeletionAdapters.test.ts",
+      "src/t3-code-s/AntigravityIsolatedContinuity.test.ts",
     ],
   },
   {
@@ -252,6 +253,7 @@ const TARGETED_WORKSPACE_TESTS = [
       "src/selfhost/account-client.test.ts",
       "src/confirmDialog.test.ts",
       "src/components/files/remoteFileTransferGuard.test.ts",
+      "src/components/t3-code-s/SessionTools.test.tsx",
     ],
   },
   {

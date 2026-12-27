@@ -41,9 +41,9 @@ export async function prepareAntigravityDeletion(input: {
   ];
   const checkPaths = async () => {
     await assertDirectory(store);
-    for (const sub of ["conversations", "brain", "implicit"])
+    for (const sub of ["conversations", "brain", "implicit", "annotations"])
       await assertDirectory(NodePath.join(store, sub));
-    for (const file of [...files, "implicit/" + id + ".pb"]) {
+    for (const file of [...files, "implicit/" + id + ".pb", "annotations/" + id + ".pbtxt"]) {
       const info = await stat(NodePath.join(store, file));
       if (info && (!info.isFile() || info.isSymbolicLink()))
         throw new Error("Antigravity 会话文件类型异常。");
@@ -126,7 +126,9 @@ export async function prepareAntigravityDeletion(input: {
       }
       const implicit = NodePath.join(store, "implicit", id + ".pb");
       if (await stat(implicit)) await NodeFSP.unlink(implicit);
-      if ((await stat(brain)) || (await stat(implicit)))
+      const annotations = NodePath.join(store, "annotations", id + ".pbtxt");
+      if (await stat(annotations)) await NodeFSP.unlink(annotations);
+      if ((await stat(brain)) || (await stat(implicit)) || (await stat(annotations)))
         throw new Error("Antigravity 仍保留这个会话的附件。");
     } finally {
       await cleanup();

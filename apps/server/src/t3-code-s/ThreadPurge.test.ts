@@ -12,6 +12,7 @@ import {
   ProjectId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -43,6 +44,7 @@ import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -219,6 +221,7 @@ const runWithPurgeHarness = <A, E>(
     | ServerConfig.ServerConfig
     | FileSystem.FileSystem
     | Path.Path
+    | SqlClient.SqlClient
   >,
 ) =>
   Effect.gen(function* () {
@@ -511,7 +514,7 @@ const runWithPurgeHarness = <A, E>(
       Layer.provideMerge(layerConfig),
       Layer.provide(IdAllocator.layer),
       Layer.provide(ThreadCommandExecutor.layer),
-      Layer.provide(layerDb),
+      Layer.provideMerge(layerDb),
       Layer.provideMerge(layerPlatform),
     );
 
@@ -1317,6 +1320,293 @@ describe("T3CodeSThreadPurge multi-CLI lazy deletion and failure recovery", () =
           });
           assert.isTrue(purged.t3Deleted);
           assert.isFalse(controls.codexThreads.has("codex-sync-1"));
+        }),
+      ),
+  );
+
+  it.live(
+    "inspects and purges rotated historical native sessions across attempts and events while protecting forks and shared attempt owners",
+    () =>
+      runWithPurgeHarness("rotated-native-sessions", ({ controls, projectId, workspaceDir }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const purge = yield* ThreadPurge.T3CodeSThreadPurge;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const sql = yield* SqlClient.SqlClient;
+          const now = DateTime.makeUnsafe("2026-12-27T00:00:00.000Z");
+
+          const u1 = path.join(controls.piSessionsDir, "rotated-u1.jsonl");
+          const uMid = path.join(controls.piSessionsDir, "rotated-u-mid.jsonl");
+          const u2 = path.join(controls.piSessionsDir, "rotated-u2.jsonl");
+          const uFork = path.join(controls.piSessionsDir, "fork-u-fork.jsonl");
+          const uOther = path.join(controls.piSessionsDir, "other-u-other.jsonl");
+          for (const [file, id] of [
+            [u1, "u1"],
+            [uMid, "u-mid"],
+            [u2, "u2"],
+            [uFork, "u-fork"],
+            [uOther, "u-other"],
+          ] as const) {
+            yield* fs.writeFileString(
+              file,
+              `${JSON.stringify({ type: "session", id, cwd: workspaceDir })}\n`,
+            );
+          }
+
+          const mainThreadId = ThreadId.make("thread-rotated");
+          const mainPtId = ProviderThreadId.make("pt-rotated");
+          const forkThreadId = ThreadId.make("thread-fork-child");
+          const forkPtId = ProviderThreadId.make("pt-fork-child");
+          const otherAttemptOwnerId = ThreadId.make("thread-attempt-owner");
+          const otherPtId = ProviderThreadId.make("pt-attempt-owner");
+
+          // Main thread starts on U1 (with providerTurns having NO nativeThreadRef, like ACP),
+          // records U1 in a run_attempt, then rotates twice on the same providerThread.id:
+          // U1 -> U_mid (no turn/attempt, only event) -> U2 (current).
+          yield* seedBoundThread({
+            projectId,
+            threadId: mainThreadId,
+            title: "Rotated ACP-like Thread",
+            bindings: [
+              {
+                providerThreadId: mainPtId,
+                instanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                nativeId: u1,
+              },
+            ],
+          });
+          const mainRunId = RunId.make(`run-${mainThreadId}-1`);
+          const mainNodeId = NodeId.make(`node-${mainThreadId}-1`);
+          const mainTurnId = ProviderTurnId.make(`pturn-${mainThreadId}-1`);
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("evt-main-attempt-u1"),
+                type: "run-attempt.created",
+                threadId: mainThreadId,
+                runId: mainRunId,
+                providerInstanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                occurredAt: now,
+                payload: {
+                  id: RunAttemptId.make("attempt-main-1"),
+                  nativeThreadId: u1,
+                  runId: mainRunId,
+                  attemptOrdinal: 1,
+                  rootNodeId: mainNodeId,
+                  providerInstanceId: PI_INSTANCE,
+                  providerThreadId: mainPtId,
+                  providerTurnId: mainTurnId,
+                  reason: "initial",
+                  status: "completed",
+                  startedAt: now,
+                  completedAt: now,
+                },
+              },
+              {
+                id: EventId.make("evt-main-rotate-mid"),
+                type: "provider-thread.updated",
+                threadId: mainThreadId,
+                providerInstanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                occurredAt: now,
+                payload: {
+                  id: mainPtId,
+                  appThreadId: mainThreadId,
+                  providerInstanceId: PI_INSTANCE,
+                  providerSessionId: null,
+                  ownerNodeId: null,
+                  driver: PI_DRIVER,
+                  nativeThreadRef: { driver: PI_DRIVER, nativeId: uMid, strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  firstRunOrdinal: 1,
+                  lastRunOrdinal: 1,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  pendingBackgroundTasks: [],
+                  contextUsage: null,
+                  nativeMetadata: null,
+                  goal: null,
+                  status: "idle",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make("evt-main-rotate-u2"),
+                type: "provider-thread.updated",
+                threadId: mainThreadId,
+                providerInstanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                occurredAt: now,
+                payload: {
+                  id: mainPtId,
+                  appThreadId: mainThreadId,
+                  providerInstanceId: PI_INSTANCE,
+                  providerSessionId: null,
+                  ownerNodeId: null,
+                  driver: PI_DRIVER,
+                  nativeThreadRef: { driver: PI_DRIVER, nativeId: u2, strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  firstRunOrdinal: 1,
+                  lastRunOrdinal: 1,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  pendingBackgroundTasks: [],
+                  contextUsage: null,
+                  nativeMetadata: null,
+                  goal: null,
+                  status: "idle",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+
+          // Independent fork thread whose event payload has forkedFrom.nativeThreadRef pointing to U1.
+          yield* seedBoundThread({
+            projectId,
+            threadId: forkThreadId,
+            title: "Independent Fork Child",
+            bindings: [
+              {
+                providerThreadId: forkPtId,
+                instanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                nativeId: uFork,
+              },
+            ],
+          });
+          yield* sql`INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+              command_id, causation_event_id, correlation_id, actor_kind, payload_json,
+              metadata_json, application_event_version
+            ) VALUES (
+              ${"evt-fork-opened-with-forked-from"},
+              ${"thread"},
+              ${forkThreadId},
+              ${999},
+              ${"provider-thread.opened"},
+              ${"2026-12-27T00:00:00.000Z"},
+              ${null},
+              ${null},
+              ${null},
+              ${"server"},
+              ${JSON.stringify({
+                id: forkPtId,
+                appThreadId: forkThreadId,
+                providerInstanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                nativeThreadRef: { driver: PI_DRIVER, nativeId: uFork, strength: "strong" },
+                forkedFrom: {
+                  providerThreadId: mainPtId,
+                  nativeThreadRef: { driver: PI_DRIVER, nativeId: u1, strength: "strong" },
+                },
+              })},
+              ${"{}"},
+              ${2}
+            )`;
+
+          // inspectThreadPurge on the rotated thread returns U2, U1, and U_mid.
+          const inspectedMain = yield* purge.inspectThreadPurge({ threadId: mainThreadId });
+          assert.deepStrictEqual(
+            inspectedMain.bindings.map((b) => b.nativeThreadId).toSorted(),
+            [u1, u2, uMid].toSorted(),
+          );
+
+          // inspectThreadPurge on the fork child returns ONLY U_fork (never forkedFrom.nativeThreadRef = U1).
+          const inspectedFork = yield* purge.inspectThreadPurge({ threadId: forkThreadId });
+          assert.deepStrictEqual(
+            inspectedFork.bindings.map((b) => b.nativeThreadId),
+            [uFork],
+          );
+
+          // Another undeleted thread whose current providerThread is U_other, but whose run_attempt
+          // still references U1, must block purging the main thread.
+          yield* seedBoundThread({
+            projectId,
+            threadId: otherAttemptOwnerId,
+            title: "Other Thread Sharing U1 In Attempts",
+            bindings: [
+              {
+                providerThreadId: otherPtId,
+                instanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                nativeId: uOther,
+              },
+            ],
+          });
+          const otherRunId = RunId.make(`run-${otherAttemptOwnerId}-1`);
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("evt-other-attempt-u1"),
+                type: "run-attempt.created",
+                threadId: otherAttemptOwnerId,
+                runId: otherRunId,
+                providerInstanceId: PI_INSTANCE,
+                driver: PI_DRIVER,
+                occurredAt: now,
+                payload: {
+                  id: RunAttemptId.make("attempt-other-1"),
+                  nativeThreadId: u1,
+                  runId: otherRunId,
+                  attemptOrdinal: 1,
+                  rootNodeId: NodeId.make(`node-${otherAttemptOwnerId}-1`),
+                  providerInstanceId: PI_INSTANCE,
+                  providerThreadId: otherPtId,
+                  providerTurnId: ProviderTurnId.make(`pturn-${otherAttemptOwnerId}-1`),
+                  reason: "initial",
+                  status: "completed",
+                  startedAt: now,
+                  completedAt: now,
+                },
+              },
+            ],
+          });
+
+          const blocked = yield* Effect.exit(
+            purge.purgeThread({
+              threadId: mainThreadId,
+              confirmedTitle: "Rotated ACP-like Thread",
+            }),
+          );
+          assert.isTrue(Exit.isFailure(blocked));
+          assert.isTrue(yield* fs.exists(u1));
+          assert.isTrue(yield* fs.exists(uMid));
+          assert.isTrue(yield* fs.exists(u2));
+          assert.isTrue(yield* fs.exists(uFork));
+          assert.isTrue(yield* fs.exists(uOther));
+
+          // Once the other thread is deleted, purging main removes U2, U1, and U_mid with 0 residue,
+          // while leaving the independent fork child's U_fork and U_other untouched.
+          yield* orchestrator.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make("cmd-del-other-attempt-owner"),
+            threadId: otherAttemptOwnerId,
+          });
+
+          const purged = yield* purge.purgeThread({
+            threadId: mainThreadId,
+            confirmedTitle: "Rotated ACP-like Thread",
+          });
+          assert.isTrue(purged.t3Deleted);
+          assert.deepStrictEqual(
+            purged.native.map((entry) => entry.nativeThreadId).toSorted(),
+            [u1, u2, uMid].toSorted(),
+          );
+          assert.isTrue(purged.native.every((entry) => entry.deleted));
+          assert.isFalse(yield* fs.exists(u1));
+          assert.isFalse(yield* fs.exists(uMid));
+          assert.isFalse(yield* fs.exists(u2));
+          assert.isUndefined(yield* purge.getPurgeJournal(mainThreadId));
+          assert.isTrue(yield* fs.exists(uFork));
+          assert.isTrue(yield* fs.exists(uOther));
+          assert.isNull((yield* orchestrator.getThreadRecords(forkThreadId, [])).thread.deletedAt);
         }),
       ),
   );

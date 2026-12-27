@@ -2,7 +2,10 @@
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2ProviderRef,
   OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RunAttempt,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   T3CodeSPurgeError,
@@ -79,8 +82,109 @@ export interface PurgeRecoverySummary {
   readonly unarchived: boolean;
 }
 
+interface HistoricalProviderThreadBinding {
+  readonly providerThreadId: string;
+  readonly nativeId: string;
+  readonly driver: string | null;
+  readonly strength: string | null;
+}
+
 const bindingKey = (providerInstanceId: string, nativeThreadId: string) =>
   `${providerInstanceId}\0${nativeThreadId}`;
+
+const collectHistoricalBindings = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
+  sql<{
+    provider_thread_id: string | null;
+    native_id: string | null;
+    driver: string | null;
+    strength: string | null;
+  }>`SELECT
+      json_extract(payload_json, '$.id') AS provider_thread_id,
+      json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id,
+      json_extract(payload_json, '$.nativeThreadRef.driver') AS driver,
+      json_extract(payload_json, '$.nativeThreadRef.strength') AS strength
+    FROM orchestration_events
+    WHERE aggregate_kind = 'thread'
+      AND stream_id = ${threadId}
+      AND application_event_version = 2
+      AND event_type IN ('provider-thread.opened', 'provider-thread.updated')
+      AND json_valid(payload_json)
+      AND json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
+    ORDER BY sequence ASC`.pipe(
+    Effect.map((rows): ReadonlyArray<HistoricalProviderThreadBinding> =>
+      rows.flatMap((row) =>
+        typeof row.provider_thread_id === "string" &&
+        row.provider_thread_id !== "" &&
+        typeof row.native_id === "string" &&
+        row.native_id !== ""
+          ? [
+              {
+                providerThreadId: row.provider_thread_id,
+                nativeId: row.native_id,
+                driver: row.driver,
+                strength: row.strength,
+              },
+            ]
+          : [],
+      ),
+    ),
+  );
+
+const collectProviderThreadBindings = (input: {
+  readonly threadId: ThreadId;
+  readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
+  readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
+  readonly historicalBindings: ReadonlyArray<HistoricalProviderThreadBinding>;
+}): ReadonlyArray<OrchestrationV2ProviderThread> => {
+  const attempts = input.attempts ?? [];
+  const seen = new Set<string>();
+  const result: Array<OrchestrationV2ProviderThread> = [];
+  const push = (candidate: OrchestrationV2ProviderThread) => {
+    const nativeId = candidate.nativeThreadRef?.nativeId;
+    if (nativeId) {
+      const key = bindingKey(candidate.providerInstanceId, nativeId);
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    result.push(candidate);
+  };
+
+  for (const provider of input.providerThreads) {
+    if (provider.appThreadId !== input.threadId) continue;
+    push(provider);
+    for (const turn of input.providerTurns) {
+      if (turn.providerThreadId === provider.id && turn.nativeThreadRef?.nativeId) {
+        push({ ...provider, nativeThreadRef: turn.nativeThreadRef });
+      }
+    }
+    for (const attempt of attempts) {
+      if (attempt.providerThreadId === provider.id && attempt.nativeThreadId) {
+        push({
+          ...provider,
+          nativeThreadRef: {
+            driver: provider.driver,
+            nativeId: attempt.nativeThreadId as OrchestrationV2ProviderRef["nativeId"],
+            strength: provider.nativeThreadRef?.strength ?? "strong",
+          },
+        });
+      }
+    }
+    for (const historical of input.historicalBindings) {
+      if (historical.providerThreadId === provider.id) {
+        push({
+          ...provider,
+          nativeThreadRef: {
+            driver: (historical.driver ?? "") as OrchestrationV2ProviderRef["driver"],
+            nativeId: historical.nativeId as OrchestrationV2ProviderRef["nativeId"],
+            strength: (historical.strength ?? "none") as OrchestrationV2ProviderRef["strength"],
+          },
+        });
+      }
+    }
+  }
+  return result;
+};
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -593,7 +697,7 @@ const make = Effect.gen(function* () {
               commit(type, CommandId.make(`homecluster-purge:${id}`)),
             );
           const records = yield* orchestrator
-            .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
+            .getThreadRecords(threadId, ["runs", "attempts", "providerThreads", "providerTurns"])
             .pipe(Effect.mapError(() => fail("not_found", "This thread no longer exists.")));
           const thread = records.thread;
           if (thread.deletedAt !== null) {
@@ -624,7 +728,7 @@ const make = Effect.gen(function* () {
               id === threadId
                 ? records
                 : yield* orchestrator
-                    .getThreadRecords(id, ["runs", "providerThreads", "providerTurns"])
+                    .getThreadRecords(id, ["runs", "attempts", "providerThreads", "providerTurns"])
                     .pipe(Effect.mapError((cause) => fail("failed", describe(cause))));
             if (id !== threadId && owned.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status))) {
               return yield* fail("running", "Stop the thread's side chats before deleting it.");
@@ -652,17 +756,16 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.orElseSucceed(() => owned));
               ownedSnapshots.push(fullSnapshot);
             }
-            const bindings = owned.providerThreads.flatMap((provider) => [
-              provider,
-              ...owned.providerTurns
-                .filter(
-                  (turn) =>
-                    turn.providerThreadId === provider.id &&
-                    turn.nativeThreadRef?.nativeId &&
-                    turn.nativeThreadRef.nativeId !== provider.nativeThreadRef?.nativeId,
-                )
-                .map((turn) => ({ ...provider, nativeThreadRef: turn.nativeThreadRef! })),
-            ]);
+            const historicalBindings = yield* collectHistoricalBindings(sql, id).pipe(
+              Effect.mapError((cause) => fail("failed", describe(cause))),
+            );
+            const bindings = collectProviderThreadBindings({
+              threadId: id,
+              providerThreads: owned.providerThreads,
+              providerTurns: owned.providerTurns,
+              attempts: owned.attempts,
+              historicalBindings,
+            });
             for (const providerThread of bindings) {
               const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
               if (providerThread.appThreadId !== id) continue;
@@ -685,7 +788,12 @@ const make = Effect.gen(function* () {
                 JOIN orchestration_v2_projection_threads t ON t.thread_id = u.thread_id
                 WHERE t.deleted_at IS NULL
                 AND (CASE WHEN json_valid(u.payload_json) THEN json_extract(u.payload_json, '$.nativeThreadRef.driver') END) = ${providerThread.driver}
-                AND (CASE WHEN json_valid(u.payload_json) THEN json_extract(u.payload_json, '$.nativeThreadRef.nativeId') END) = ${nativeThreadId}`.pipe(
+                AND (CASE WHEN json_valid(u.payload_json) THEN json_extract(u.payload_json, '$.nativeThreadRef.nativeId') END) = ${nativeThreadId}
+                UNION SELECT a.thread_id FROM orchestration_v2_projection_run_attempts a
+                JOIN orchestration_v2_projection_provider_threads ap ON ap.provider_thread_id = a.provider_thread_id
+                JOIN orchestration_v2_projection_threads t ON t.thread_id = a.thread_id
+                WHERE t.deleted_at IS NULL AND ap.driver = ${providerThread.driver}
+                AND (CASE WHEN json_valid(a.payload_json) THEN json_extract(a.payload_json, '$.nativeThreadId') END) = ${nativeThreadId}`.pipe(
                 Effect.mapError((cause) => fail("failed", describe(cause))),
               );
               if (owners.some((row) => !group.has(row.thread_id))) {
@@ -939,19 +1047,19 @@ const make = Effect.gen(function* () {
       childIds: ReadonlyArray<ThreadId>,
     ) {
       const rootRecords = yield* orchestrator
-        .getThreadRecords(threadId, ["providerThreads", "providerTurns"])
+        .getThreadRecords(threadId, ["attempts", "providerThreads", "providerTurns"])
         .pipe(Effect.mapError(() => fail("not_found", "This thread no longer exists.")));
       if (rootRecords.thread.deletedAt !== null) {
         return yield* fail("not_found", "This thread was already deleted.");
       }
-      const allRecordSets = [rootRecords];
+      const allRecordSets = [{ id: threadId, records: rootRecords }];
       for (const childId of childIds) {
         if (childId === threadId) continue;
         const childRecords = yield* orchestrator
-          .getThreadRecords(childId, ["providerThreads", "providerTurns"])
+          .getThreadRecords(childId, ["attempts", "providerThreads", "providerTurns"])
           .pipe(Effect.option);
         if (Option.isSome(childRecords) && childRecords.value.thread.deletedAt === null) {
-          allRecordSets.push(childRecords.value);
+          allRecordSets.push({ id: childId, records: childRecords.value });
         }
       }
       return allRecordSets;
@@ -967,32 +1075,31 @@ const make = Effect.gen(function* () {
       : yield* collectForCascade([]);
     const seen = new Set<string>();
     const bindings: Array<T3CodeSInspectPurgeBinding> = [];
-    const candidateProviders = allRecordSets.flatMap((records) =>
-      records.providerThreads.flatMap((provider) => [
-        provider,
-        ...records.providerTurns
-          .filter(
-            (turn) =>
-              turn.providerThreadId === provider.id &&
-              turn.nativeThreadRef?.nativeId &&
-              turn.nativeThreadRef.nativeId !== provider.nativeThreadRef?.nativeId,
-          )
-          .map((turn) => ({ ...provider, nativeThreadRef: turn.nativeThreadRef! })),
-      ]),
-    );
-
-    for (const providerThread of candidateProviders) {
-      const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-      if (!nativeThreadId) continue;
-      const key = bindingKey(providerThread.providerInstanceId, nativeThreadId);
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      bindings.push({
-        providerInstanceId: providerThread.providerInstanceId,
-        driver: providerThread.driver,
-        nativeThreadId,
+    for (const entry of allRecordSets) {
+      const historicalBindings = yield* collectHistoricalBindings(sql, entry.id).pipe(
+        Effect.mapError((cause) => fail("failed", describe(cause))),
+      );
+      const candidateProviders = collectProviderThreadBindings({
+        threadId: entry.id,
+        providerThreads: entry.records.providerThreads,
+        providerTurns: entry.records.providerTurns,
+        attempts: entry.records.attempts,
+        historicalBindings,
       });
+
+      for (const providerThread of candidateProviders) {
+        const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+        if (!nativeThreadId) continue;
+        const key = bindingKey(providerThread.providerInstanceId, nativeThreadId);
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        bindings.push({
+          providerInstanceId: providerThread.providerInstanceId,
+          driver: providerThread.driver,
+          nativeThreadId,
+        });
+      }
     }
 
     return {

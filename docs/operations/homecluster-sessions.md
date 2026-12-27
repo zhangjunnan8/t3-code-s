@@ -116,3 +116,7 @@ Codex 继续使用现有 `CODEX_HOME` 或 `~/.codex`。Claude Code 等提供商�
 跨设备操作始终在会话所属的服务端执行。需要能解析原有提供商实例及工作区；失联、活动写入或不明确的绑定会在界面提示。项目文件、独立分支和备份均保留。
 
 跨版本通信保留已发布的 `homecluster.*` RPC、错误标签及 `homeclusterSessions` 能力字段。历史事件 ID 用于重复刷新去重。新增代码模块使用 `t3-code-s` / `T3CodeS`。
+
+自 `0.1.18-s.2` 起，Antigravity 恢复使用 T3 隔离实例目录（`<profile>/antigravity-acp`）及回滚后的上游上下文摘要交接；启动同步和手动刷新均跳过 Antigravity。旧版 `settings.json` 中的遗留 `storageMode` / `customDataDir` 字段会被安全忽略，其余有效配置照常保留。`0.1.18-s.1` 共享模式期间仅写入官方 `~/.gemini/antigravity-cli` 的新增会话或轮次需先离线迁回隔离目录；未迁回文件不会被自动读取、不会误报恢复，也不会被 T3 普通删除或彻底删除触碰。
+
+彻底删除弹窗在执行前通过 `inspectThreadPurge` 核对当前及子会话关联的原生绑定（`0.1.18-s.2` 服务端不再下发 `storageMode` / `storePath` 字段）。多 CLI 删除通过 `PurgeJournal` 在删除前保存 T3 快照与可恢复文件副本并逐项记录状态；若出现部分失败、中途退出或崩溃，可在重启时或恢复入口依据日志继续清理或恢复原文件，并避免误删其他会话。
