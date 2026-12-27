@@ -9,7 +9,7 @@
   "appId": "top.xinytech.t3codes",
   "scheme": "t3codes",
   "rendererScheme": "t3codes",
-  "windowsVersion": "0.1.18-s.1",
+  "windowsVersion": "0.1.18-s.2",
   "updateRepository": "zhangjunnan8/t3-code-s",
   "windowsUpdateFeedTag": "update-feed",
   "macosVersion": "0.1.18-s.1",

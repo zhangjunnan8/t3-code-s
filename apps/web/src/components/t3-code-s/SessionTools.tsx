@@ -63,7 +63,7 @@ export function RefreshHistoryButton() {
       }
       toastManager.add({
         type: failed || conflicts ? "warning" : "success",
-        title: gt`CLI history refresh`,
+        title: gt`Codex history refresh`,
         description: gt`Added ${{ added }} turns. Moved ${{ moved }} threads. Skipped ${{ skipped }}. Folder conflicts ${{ conflicts }}. Errors ${{ failed }}.`,
       });
     })().finally(() => {
@@ -72,7 +72,7 @@ export function RefreshHistoryButton() {
   };
   return targets.length ? (
     <SidebarHeaderIconButton
-      label={busy ? gt`Refreshing CLI history…` : gt`Refresh CLI history`}
+      label={busy ? gt`Refreshing Codex history…` : gt`Refresh Codex history`}
       disabled={busy}
       aria-busy={busy}
       onClick={() => void run()}
@@ -86,7 +86,7 @@ export function SessionToolsHost() {
   const targets = useAtomValue(refreshTargets);
   const target = useAtomValue(purgeTarget);
   const requested = useRef(new Set<EnvironmentId>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remote servers can stay up while the client closes and CLI history changes.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remote servers can stay up while the client closes and Codex history changes.
   useEffect(() => {
     for (const id of targets) {
       if (requested.current.has(id)) continue;
@@ -107,6 +107,7 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [bindings, setBindings] = useState<ReadonlyArray<T3CodeSInspectPurgeBinding> | null>(null);
+  const [inspectFailed, setInspectFailed] = useState(false);
   const close = () => appAtomRegistry.set(purgeTarget, null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads bound CLI session targets on dialog open, falling back cleanly on older 0.1.15-s.3 hosts.
   useEffect(() => {
@@ -115,7 +116,12 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
     }).then((result) => {
-      if (cancelled || result._tag !== "Success") return;
+      if (cancelled) return;
+      if (result._tag !== "Success") {
+        setInspectFailed(true);
+        return;
+      }
+      setInspectFailed(false);
       setBindings(result.value.bindings);
     });
     return () => {
@@ -186,6 +192,22 @@ function PurgeDialog({ target }: { target: ScopedThreadRef & { title: string } }
           <p className="mb-3 break-words rounded-md border bg-muted/40 px-3 py-2 text-sm font-medium">
             {target.title}
           </p>
+          {inspectFailed ? (
+            <div
+              role="note"
+              className="mb-3 flex items-start gap-2 rounded-md border border-warning/40 bg-warning-surface px-3 py-2 text-xs text-foreground"
+            >
+              <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+              <div className="min-w-0 space-y-1">
+                <p className="font-medium text-foreground">
+                  {gt`Connected host uses an older deletion protocol`}
+                </p>
+                <p className="text-muted-foreground">
+                  {gt`Bound CLI sessions cannot be listed in advance on this host, and multi-CLI failure recovery is unavailable until the host is updated.`}
+                </p>
+              </div>
+            </div>
+          ) : null}
           {sharedAntigravity ? (
             <div
               role="note"

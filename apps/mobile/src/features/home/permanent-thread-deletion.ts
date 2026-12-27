@@ -24,7 +24,7 @@ export function createPermanentThreadDeletion(deps: {
       message:
         m(
           msg(
-            "Regular delete only removes this thread from T3 Code S and keeps CLI sessions. Permanent delete removes this thread, its side chats, and their original sessions in each connected CLI (including shared official Antigravity CLI sessions). Project files and independent forks are kept.",
+            "Regular delete only removes this thread from T3 Code S and keeps CLI sessions. Permanent delete removes this thread, its side chats, and their original sessions in each connected CLI. Project files and independent forks are kept.",
           ),
         ) +
         "\n\n" +

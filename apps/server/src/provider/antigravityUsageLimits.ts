@@ -158,10 +158,6 @@ function antigravityUsageOutputToLimits(
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
-  readonly appDataDirectory?: string | undefined;
-  readonly managesProfileConfig?: boolean | undefined;
-  readonly storageMode?: AntigravitySettings["storageMode"] | undefined;
-  readonly userHome?: string | undefined;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
   /** The executable sessions use, held for the duration of the read. */
@@ -177,25 +173,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
-  const managesProfileConfig = input.managesProfileConfig !== false;
-  const allowsHostKeychainFallback =
-    input.storageMode !== undefined ? input.storageMode === "shared" : !managesProfileConfig;
-  const profile = input.appDataDirectory ?? path.join(input.profileDirectory, "antigravity-acp");
+  const profile = path.join(input.profileDirectory, "antigravity-acp");
   const legacy = "antigravity-oauth-token";
   const unified = `${legacy}-unified`;
   const marker = `${unified}-session`;
   const allowUnified = ["", "1", "true", "on"].includes(
     (input.environment.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
   );
-  // agy 1.5.30+ can keep both accounts; the session marker selects unified, while shared CLI stores
-  // that only ever signed in with unified may have unified without a legacy fallback.
+  // agy 1.5.30 can keep both accounts. Only the session marker selects the unified one.
   const activeToken = Effect.gen(function* () {
     if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
-    if (yield* fs.exists(path.join(profile, legacy))) return legacy;
-    if (allowUnified && !managesProfileConfig && (yield* fs.exists(path.join(profile, unified)))) {
-      return unified;
-    }
-    return undefined;
+    return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
   });
   const tokenIdentity = Effect.fn("AntigravityUsage.tokenIdentity")(function* (file: string) {
     const text = yield* fs.readFileString(file);
@@ -230,13 +218,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     yield* removeOldCopy;
     const token = yield* activeToken;
-    const hasTokenFile =
-      token !== undefined && (token !== unified || (yield* fs.exists(path.join(profile, token))));
-    // Isolated and custom stores must not fall through to the host OS keyring.
-    // Shared mode (official `~/.gemini/antigravity-cli`) allows official OS keyring sign-in
-    // across Windows Credential Manager, macOS Keychain, and Linux Secret Service when no disk token exists.
-    const useHostKeyringFallback = !hasTokenFile && allowsHostKeychainFallback;
-    if (!hasTokenFile && !useHostKeyringFallback) {
+    // Sessions force profile-local file token storage, so a missing profile token must not fall
+    // through to the host Keychain or a terminal login.
+    if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -257,29 +241,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
     const logFile = path.join(usageHome, "usage.log");
-    let stored: { readonly email: string | undefined; readonly fingerprint: string } | undefined;
-    if (hasTokenFile && token !== undefined) {
-      const dir = path.join(usageHome, ".gemini", "antigravity-cli");
-      yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
-      const copy = path.join(dir, token);
-      yield* fs.copyFile(path.join(profile, token), copy);
-      yield* fs.chmod(copy, 0o600);
-      if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
-      stored = yield* tokenIdentity(copy);
-    }
-    const effectiveHome =
-      useHostKeyringFallback && platform !== "win32"
-        ? (input.userHome ?? input.environment.HOME ?? usageHome)
-        : usageHome;
-    const env = antigravityUsageEnvironment(
-      platform,
-      input.environment,
-      effectiveHome,
-      caBundlePath,
-      {
-        useHostKeychain: useHostKeyringFallback,
-      },
-    );
+    const dir = path.join(usageHome, ".gemini", "antigravity-cli");
+    yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
+    const copy = path.join(dir, token);
+    yield* fs.copyFile(path.join(profile, token), copy);
+    yield* fs.chmod(copy, 0o600);
+    if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
+    const stored = yield* tokenIdentity(copy);
+    const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     const args = ["--log-file", logFile, "usage", "--json"];
     const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
     const child = yield* spawner.spawn(
@@ -303,16 +272,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // The CLI used a private copy. A session may have replaced the original while it ran,
     // even when neither credential carries an email.
     if (
-      hasTokenFile &&
-      token !== undefined &&
-      stored !== undefined &&
-      ((yield* activeToken) !== token ||
-        (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint)
+      (yield* activeToken) !== token ||
+      (yield* tokenIdentity(path.join(profile, token))).fingerprint !== stored.fingerprint
     ) {
-      lastRead = undefined;
-      return yield* Effect.fail("credentialChanged" as const);
-    }
-    if (!hasTokenFile && (yield* activeToken) !== undefined) {
       lastRead = undefined;
       return yield* Effect.fail("credentialChanged" as const);
     }
@@ -327,11 +289,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const email =
         log?.text.match(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
-        )?.[1] ?? stored?.email;
-      lastRead =
-        hasTokenFile && token !== undefined && stored !== undefined
-          ? { token, fingerprint: stored.fingerprint, email }
-          : { token: "keychain", fingerprint: email ?? "keychain", email };
+        )?.[1] ?? stored.email;
+      lastRead = { token, fingerprint: stored.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
     if (/please sign in/i.test(stderr.text)) {
@@ -379,15 +338,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
         return undefined;
       const token = yield* activeToken;
-      if (token === undefined) {
-        return allowsHostKeychainFallback && lastRead?.token === "keychain"
-          ? lastRead.email
-          : undefined;
-      }
-      const stored = yield* tokenIdentity(path.join(profile, token));
-      return lastRead && lastRead.token === token && lastRead.fingerprint === stored.fingerprint
+      const stored = token ? yield* tokenIdentity(path.join(profile, token)) : undefined;
+      return lastRead && lastRead.token === token && lastRead.fingerprint === stored?.fingerprint
         ? lastRead.email
-        : stored.email;
+        : stored?.email;
     }).pipe(Effect.orElseSucceed(() => undefined)),
     clear: Effect.gen(function* () {
       lastRead = undefined;

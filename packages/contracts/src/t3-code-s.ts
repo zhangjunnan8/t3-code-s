@@ -10,7 +10,6 @@ import * as Schema from "effect/Schema";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
-import { AntigravityStorageMode } from "./settings.ts";
 
 export const T3_CODE_S_WS_METHODS = {
   // Existing desktop and host versions exchange these method names and error tags.
@@ -18,8 +17,6 @@ export const T3_CODE_S_WS_METHODS = {
   t3CodeSSyncThreads: "homecluster.syncThreads",
   t3CodeSPurgeThread: "homecluster.purgeThread",
   t3CodeSInspectThreadPurge: "homecluster.inspectThreadPurge",
-  t3CodeSMigrateAntigravityStore: "homecluster.migrateAntigravityStore",
-  t3CodeSRollbackAntigravityMigration: "homecluster.rollbackAntigravityMigration",
 } as const;
 
 /** Where the provider's own record says the session runs, when it differs from T3's. */
@@ -138,7 +135,8 @@ export const T3CodeSInspectPurgeBinding = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
   nativeThreadId: Schema.String,
-  storageMode: Schema.optional(AntigravityStorageMode),
+  /** Optional fields retained for decoding responses from remote 0.1.18-s.1 hosts. */
+  storageMode: Schema.optional(Schema.Literals(["isolated", "shared", "custom"])),
   storePath: Schema.optional(Schema.String),
 });
 export type T3CodeSInspectPurgeBinding = typeof T3CodeSInspectPurgeBinding.Type;
@@ -148,43 +146,6 @@ export const T3CodeSInspectThreadPurgeResult = Schema.Struct({
   bindings: Schema.Array(T3CodeSInspectPurgeBinding),
 });
 export type T3CodeSInspectThreadPurgeResult = typeof T3CodeSInspectThreadPurgeResult.Type;
-
-export const T3CodeSMigrateAntigravityStoreInput = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  dryRun: Schema.optional(Schema.Boolean),
-});
-export type T3CodeSMigrateAntigravityStoreInput = typeof T3CodeSMigrateAntigravityStoreInput.Type;
-
-export const T3CodeSMigrateAntigravityStoreResult = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  status: Schema.Literals(["migrated", "dry_run_ok", "conflict"]),
-  sourceDir: Schema.String,
-  targetDir: Schema.String,
-  copiedSessionIds: Schema.Array(Schema.String),
-  skippedIdenticalSessionIds: Schema.Array(Schema.String),
-  conflictSessionIds: Schema.Array(Schema.String),
-  backupDir: Schema.optional(Schema.String),
-  manifestPath: Schema.optional(Schema.String),
-  detail: Schema.optional(Schema.String),
-});
-export type T3CodeSMigrateAntigravityStoreResult = typeof T3CodeSMigrateAntigravityStoreResult.Type;
-
-export const T3CodeSRollbackAntigravityMigrationInput = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  manifestPath: Schema.optional(Schema.String),
-});
-export type T3CodeSRollbackAntigravityMigrationInput =
-  typeof T3CodeSRollbackAntigravityMigrationInput.Type;
-
-export const T3CodeSRollbackAntigravityMigrationResult = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  restoredStorageMode: AntigravityStorageMode,
-  removedFromSharedSessionIds: Schema.Array(Schema.String),
-  preservedModifiedInSharedSessionIds: Schema.Array(Schema.String),
-  manifestPath: Schema.String,
-});
-export type T3CodeSRollbackAntigravityMigrationResult =
-  typeof T3CodeSRollbackAntigravityMigrationResult.Type;
 
 export const WsT3CodeSSyncThreadRpc = Rpc.make(T3_CODE_S_WS_METHODS.t3CodeSSyncThread, {
   payload: T3CodeSSyncThreadInput,
@@ -210,23 +171,5 @@ export const WsT3CodeSInspectThreadPurgeRpc = Rpc.make(
     payload: T3CodeSInspectThreadPurgeInput,
     success: T3CodeSInspectThreadPurgeResult,
     error: Schema.Union([T3CodeSPurgeError, EnvironmentAuthorizationError]),
-  },
-);
-
-export const WsT3CodeSMigrateAntigravityStoreRpc = Rpc.make(
-  T3_CODE_S_WS_METHODS.t3CodeSMigrateAntigravityStore,
-  {
-    payload: T3CodeSMigrateAntigravityStoreInput,
-    success: T3CodeSMigrateAntigravityStoreResult,
-    error: Schema.Union([T3CodeSSyncError, EnvironmentAuthorizationError]),
-  },
-);
-
-export const WsT3CodeSRollbackAntigravityMigrationRpc = Rpc.make(
-  T3_CODE_S_WS_METHODS.t3CodeSRollbackAntigravityMigration,
-  {
-    payload: T3CodeSRollbackAntigravityMigrationInput,
-    success: T3CodeSRollbackAntigravityMigrationResult,
-    error: Schema.Union([T3CodeSSyncError, EnvironmentAuthorizationError]),
   },
 );

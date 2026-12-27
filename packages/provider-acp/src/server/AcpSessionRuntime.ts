@@ -184,8 +184,6 @@ export interface AcpSessionRuntimeStartResult {
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
   readonly acceptsHttpMcpServers?: boolean;
-  /** True when an existing session was attached via `session/resume` without `session/load` history replay. */
-  readonly resumedWithoutHistoryReplay?: boolean;
 }
 
 export interface AcpSessionActivationOptions {
@@ -807,7 +805,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       | EffectAcpSchema.LoadSessionResponse
       | EffectAcpSchema.NewSessionResponse
       | EffectAcpSchema.ResumeSessionResponse,
-    adoptOptions?: { readonly resumedWithoutHistoryReplay?: boolean },
   ): Effect.fn.Return<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError> {
     const current = yield* getStartedState;
     yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
@@ -821,9 +818,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         current.initializeResult,
         options.acceptsUnadvertisedHttpMcp,
       ),
-      ...(adoptOptions?.resumedWithoutHistoryReplay === true
-        ? { resumedWithoutHistoryReplay: true }
-        : {}),
     } satisfies AcpStartedState;
     yield* Ref.set(startStateRef, { _tag: "Started", result: nextState });
     return nextState;
@@ -1071,7 +1065,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
     const setupSession = Effect.gen(function* () {
       let sessionId: string;
-      let resumedWithoutHistoryReplay = false;
       let sessionSetupResult:
         | EffectAcpSchema.LoadSessionResponse
         | EffectAcpSchema.NewSessionResponse
@@ -1102,7 +1095,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             resumePayload,
             withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
           );
-          resumedWithoutHistoryReplay = true;
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
@@ -1125,7 +1117,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         sessionSetupResult = created;
       }
 
-      return { sessionId, sessionSetupResult, resumedWithoutHistoryReplay };
+      return { sessionId, sessionSetupResult };
     });
 
     if (options.authenticateEagerly === true) {
@@ -1140,7 +1132,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         acp.agent.authenticate(authenticatePayload),
       );
     }
-    const { sessionId, sessionSetupResult, resumedWithoutHistoryReplay } = yield* setupSession.pipe(
+    const { sessionId, sessionSetupResult } = yield* setupSession.pipe(
       Effect.catchIf(
         (error) =>
           !(!isAcpAuthenticationRequired(error) || options.authenticateOnAuthRequired === false),
@@ -1160,7 +1152,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         initializeResult,
         options.acceptsUnadvertisedHttpMcp,
       ),
-      ...(resumedWithoutHistoryReplay ? { resumedWithoutHistoryReplay: true } : {}),
     } satisfies AcpStartedState;
     return nextState;
   });
@@ -1414,9 +1405,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             acp.agent.resumeSession(requestPayload),
           );
         }),
-        Effect.flatMap((response) =>
-          adoptSession(sessionId, response, { resumedWithoutHistoryReplay: true }),
-        ),
+        Effect.flatMap((response) => adoptSession(sessionId, response)),
       ),
     forkSession: (sessionId, activationOptions, meta) =>
       start.pipe(

@@ -20,17 +20,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import {
-  antigravityManagedPath,
-  type AntigravityStoreBase,
-  resolveAntigravityStoreBase,
-} from "./AntigravityProfilePaths.ts";
-
-const managedStorePath = (
-  base: AntigravityStoreBase,
-  segments: ReadonlyArray<string>,
-  kind: "file" | "directory",
-) => antigravityManagedPath(base.root, [...base.prefix, ...segments], kind);
+import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 import { protoFields } from "./AntigravityConfig.ts";
 export { protoFields };
 import {
@@ -1000,14 +990,21 @@ function transcriptSteps(
 
 /** Reads the tail of the transcript at the named child's own unlinked profile path. */
 async function readChildTranscriptRaw(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   child: InvokeRecord["children"][number],
   byteCap: number,
 ) {
   const expected = (
-    await managedStorePath(
+    await antigravityManagedPath(
       profileRoot,
-      ["brain", child.conversationId, ".system_generated", "logs", "transcript.jsonl"],
+      [
+        "antigravity-acp",
+        "brain",
+        child.conversationId,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      ],
       "file",
     )
   )?.path;
@@ -1048,7 +1045,7 @@ async function readChildTranscriptRaw(
 }
 
 async function readChildTranscript(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   child: InvokeRecord["children"][number],
   prompt: string,
   byteCap: number,
@@ -1071,7 +1068,7 @@ class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildW
 }
 
 async function resolveAntigravityInvokeRecord(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   input: {
     readonly rootSessionId: string;
     readonly nativeTaskId: string;
@@ -1094,7 +1091,11 @@ async function resolveAntigravityInvokeRecord(
     };
   }
   const databasePath = (
-    await managedStorePath(profileRoot, ["conversations", `${input.rootSessionId}.db`], "file")
+    await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
+      "file",
+    )
   )?.path;
   if (databasePath === undefined) return undefined;
   const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
@@ -1128,7 +1129,6 @@ function latestPlannerModel(contents: string): string | undefined {
 export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubagentTranscript")(
   function* (input: {
     readonly profileDirectory: string;
-    readonly appDataDirectory?: string | undefined;
     readonly rootSessionId: string;
     readonly nativeTaskId: string;
     readonly childSessionId?: string | null | undefined;
@@ -1138,7 +1138,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
   }): Effect.fn.Return<SubagentTranscript> {
     if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
     const read = async (): Promise<SubagentTranscript> => {
-      const profileRoot = await resolveAntigravityStoreBase(input);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return { entries: [] };
       const record = await resolveAntigravityInvokeRecord(profileRoot, input);
       if (record === undefined) return { entries: [] };
@@ -1196,7 +1196,6 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
 /** Children a subagent tool call launched, proven by the parent's own session record. */
 export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(function* (input: {
   readonly profileDirectory: string;
-  readonly appDataDirectory?: string | undefined;
   readonly rootSessionId: string;
   readonly nativeTaskId: string;
   readonly launch: BatchLaunch;
@@ -1206,7 +1205,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const resolved = yield* Effect.tryPromise({
     try: async () => {
-      const profileRoot = await resolveAntigravityStoreBase(input);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return undefined;
       const record = await resolveAntigravityInvokeRecord(profileRoot, input);
       return record === undefined ? undefined : { profileRoot, record };
@@ -1317,12 +1316,12 @@ type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
 
 /** Streams a conversation's inbox in bounded batches. Throws past a bound or on an unreadable file. */
 async function forEachInboxMessage(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   conversationId: string,
   onMessage: (message: ChildMessage) => void,
 ): Promise<void> {
-  const directory = ["brain", conversationId, ".system_generated", "messages"];
-  const inbox = await managedStorePath(profileRoot, directory, "directory");
+  const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
   if (inbox === undefined) return;
   // `read.json` is the runtime's read receipts, not a message.
   const names = (await NodeFSP.readdir(inbox.path)).filter(
@@ -1345,7 +1344,7 @@ async function forEachInboxMessage(
 
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
 async function readInbox(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   conversationId: string,
 ): Promise<ReadonlyArray<ChildMessage>> {
   const messages: Array<ChildMessage> = [];
@@ -1356,12 +1355,12 @@ async function readInbox(
 }
 
 async function listDetachedChildIds(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   rootSessionId: string,
 ): Promise<ReadonlyArray<string> | undefined> {
-  const children = await managedStorePath(
+  const children = await antigravityManagedPath(
     profileRoot,
-    ["brain", rootSessionId, ".system_generated", "subagents"],
+    ["antigravity-acp", "brain", rootSessionId, ".system_generated", "subagents"],
     "directory",
   );
   if (children === undefined) return undefined;
@@ -1406,7 +1405,7 @@ const isStopNotice = (message: ChildMessage) =>
  * Latest report per child in the parent's inbox (an undated report counts as the latest), and
  * when agy last told the parent that it stopped all of its subagents.
  */
-async function readParentInbox(profileRoot: AntigravityStoreBase, rootSessionId: string) {
+async function readParentInbox(profileRoot: string, rootSessionId: string) {
   const reported = new Map<string | undefined, number>();
   let stoppedAt: number | undefined;
   await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
@@ -1424,7 +1423,7 @@ async function readParentInbox(profileRoot: AntigravityStoreBase, rootSessionId:
 
 type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;
 
-function parentInboxReader(profileRoot: AntigravityStoreBase, rootSessionId: string) {
+function parentInboxReader(profileRoot: string, rootSessionId: string) {
   let inbox: Promise<ParentInbox | null> | undefined;
   return () => (inbox ??= readParentInbox(profileRoot, rootSessionId).catch(() => null));
 }
@@ -1455,7 +1454,7 @@ const MAX_DESCENDANT_DEPTH = 4;
  * its own `subagents/`) still work; agy kills that whole tree when the root runtime recycles.
  */
 async function hasDescendantAtWork(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   ancestorIds: ReadonlyArray<string>,
   depth = 0,
 ): Promise<boolean> {
@@ -1591,12 +1590,12 @@ function hasLiveBackgroundTask(steps: ReadonlyArray<TranscriptStep>, agentStarte
 }
 
 async function readDiskSwarmMembersByConversationId(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   rootSessionId: string,
 ): Promise<ReadonlyMap<string, DiskSwarmMember>> {
-  const file = await managedStorePath(
+  const file = await antigravityManagedPath(
     profileRoot,
-    ["brain", rootSessionId, ".system_generated", "swarm", "members.json"],
+    ["antigravity-acp", "brain", rootSessionId, ".system_generated", "swarm", "members.json"],
     "file",
   );
   if (file === undefined || file.info.size > MAX_STEP_BYTES) return new Map();
@@ -1625,14 +1624,17 @@ async function readDiskSwarmMembersByConversationId(
   return byConversation;
 }
 
-async function readDetachedSubagent(
-  profileRoot: AntigravityStoreBase,
-  rootSessionId: string,
-  childId: string,
-) {
-  const file = await managedStorePath(
+async function readDetachedSubagent(profileRoot: string, rootSessionId: string, childId: string) {
+  const file = await antigravityManagedPath(
     profileRoot,
-    ["brain", rootSessionId, ".system_generated", "subagents", `${childId}.json`],
+    [
+      "antigravity-acp",
+      "brain",
+      rootSessionId,
+      ".system_generated",
+      "subagents",
+      `${childId}.json`,
+    ],
     "file",
   );
   if (file === undefined || file.info.size > MAX_STEP_BYTES) return undefined;
@@ -1650,7 +1652,7 @@ async function readDetachedSubagent(
  * the child's own inbox carries the parent's launching `invoke_subagent` tool call id.
  */
 async function findDetachedInvokeRecord(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   rootSessionId: string,
   nativeTaskId: string,
 ): Promise<InvokeRecord | undefined> {
@@ -1732,11 +1734,11 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
 
 /** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
 async function readUnreadWakingInboxMessage(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   sessionId: string,
 ): Promise<boolean | undefined> {
-  const directory = ["brain", sessionId, ".system_generated", "messages"];
-  const inbox = await managedStorePath(profileRoot, directory, "directory");
+  const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
   if (inbox === undefined) return false;
   const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
   if (entries === undefined) return undefined;
@@ -1769,19 +1771,19 @@ async function readUnreadWakingInboxMessage(
 }
 
 async function hasUnreadWakingInboxMessage(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   sessionId: string,
 ): Promise<boolean> {
   return (await readUnreadWakingInboxMessage(profileRoot, sessionId)) === true;
 }
 
 async function readLastTranscriptLine(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   sessionId: string,
 ): Promise<typeof TranscriptLine.Type | undefined> {
-  const transcript = await managedStorePath(
+  const transcript = await antigravityManagedPath(
     profileRoot,
-    ["brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
+    ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
     "file",
   );
   if (transcript === undefined) return undefined;
@@ -1822,7 +1824,7 @@ async function readLastTranscriptLine(
  * `created_at` has whole seconds: a step in the notice's second, or an unreadable record, stays at work.
  */
 async function stoppedByNotice(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
   stoppedAt: number | undefined,
@@ -1858,7 +1860,7 @@ async function stoppedByNotice(
 // A restart can leave a canceled worker marked working. Board messages alone cannot
 // disprove that roster entry, so require a stop notice and check for a later wake.
 async function stoppedSwarmWorker(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   childId: string,
   getParent: () => Promise<ParentInbox | null>,
   childInbox?: ReadonlyArray<ChildMessage>,
@@ -1876,18 +1878,21 @@ async function stoppedSwarmWorker(
  * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
  */
 export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
-  function* (input: {
-    readonly profileDirectory: string;
-    readonly appDataDirectory?: string | undefined;
-    readonly sessionId: string;
-  }) {
+  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
     if (!NATIVE_ID.test(input.sessionId)) return undefined;
     const read = async (): Promise<string | undefined> => {
-      const profileRoot = await resolveAntigravityStoreBase(input);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return undefined;
-      const transcript = await managedStorePath(
+      const transcript = await antigravityManagedPath(
         profileRoot,
-        ["brain", input.sessionId, ".system_generated", "logs", "transcript.jsonl"],
+        [
+          "antigravity-acp",
+          "brain",
+          input.sessionId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ],
         "file",
       );
       if (transcript === undefined) return undefined;
@@ -1927,14 +1932,10 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
  * Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: {
-    readonly profileDirectory: string;
-    readonly appDataDirectory?: string | undefined;
-    readonly sessionId: string;
-  }) {
+  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
-      const profileRoot = await resolveAntigravityStoreBase(input);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
       if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
@@ -1968,7 +1969,6 @@ interface AntigravityChildrenAtWork {
 export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenAtWork")(
   function* (input: {
     readonly profileDirectory: string;
-    readonly appDataDirectory?: string | undefined;
     readonly rootSessionId: string;
     readonly toolCallIds: ReadonlyArray<string>;
     readonly childSessionIds?: ReadonlyMap<string, ReadonlyArray<string>>;
@@ -1978,7 +1978,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     const nothing: AntigravityChildrenAtWork = { atWork: [], parked: [], ended: [] };
     if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return nothing;
     const read = async (): Promise<AntigravityChildrenAtWork> => {
-      const profileRoot = await resolveAntigravityStoreBase(input);
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return nothing;
       const detachedChildIds =
         input.parkedChildrenOnly === true
@@ -2159,11 +2159,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
  */
 export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   "readAntigravityDetachedChildrenAtWork",
-)(function* (input: {
-  readonly profileDirectory: string;
-  readonly appDataDirectory?: string | undefined;
-  readonly rootSessionId: string;
-}) {
+)(function* (input: { readonly profileDirectory: string; readonly rootSessionId: string }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
   const read = async () => {
     const children: Array<{
@@ -2173,7 +2169,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       readonly prompt: string;
       parked: boolean;
     }> = [];
-    const profileRoot = await resolveAntigravityStoreBase(input);
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
     if (profileRoot === undefined) return children;
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
@@ -2260,7 +2256,7 @@ interface WorkerTranscriptProgress {
 }
 
 async function readWorkerTranscriptProgress(
-  profileRoot: AntigravityStoreBase,
+  profileRoot: string,
   conversationId: string,
   agentStartedAt: number,
 ): Promise<WorkerTranscriptProgress | undefined> {
@@ -2270,9 +2266,9 @@ async function readWorkerTranscriptProgress(
     hasRunningCommand: false,
     hasUntimedRunningCommand: false,
   };
-  const transcript = await managedStorePath(
+  const transcript = await antigravityManagedPath(
     profileRoot,
-    ["brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
+    ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
     "file",
   );
   // A missing or unverifiable transcript gives a constant token, which never extends the deadline.
@@ -2355,14 +2351,13 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
   "readAntigravityPromptBackgroundActivity",
 )(function* (input: {
   readonly profileDirectory: string;
-  readonly appDataDirectory?: string | undefined;
   readonly rootSessionId: string;
   /** Clock millis when the current agent process started. */
   readonly agentStartedAt: number;
 }): Effect.fn.Return<AcpPromptBackgroundActivity | undefined> {
   if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
   const read = async (): Promise<AcpPromptBackgroundActivity | undefined> => {
-    const profileRoot = await resolveAntigravityStoreBase(input);
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
     if (profileRoot === undefined) return undefined;
     const swarmMembers = await readDiskSwarmMembersByConversationId(
       profileRoot,

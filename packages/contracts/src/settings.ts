@@ -1004,16 +1004,6 @@ const antigravityGcpFieldVisibility = {
   values: ["oauth-business", "agent-platform"],
 } satisfies ProviderSettingsFormAnnotation["visibleWhen"];
 
-const ANTIGRAVITY_STORAGE_MODES = [
-  { value: "isolated", label: "Isolated T3 directory" },
-  { value: "shared", label: "Official AGY CLI directory (recommended)" },
-  { value: "custom", label: "Custom directory" },
-] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
-export const AntigravityStorageMode = Schema.Literals(
-  ANTIGRAVITY_STORAGE_MODES.map((mode) => mode.value),
-);
-export type AntigravityStorageMode = typeof AntigravityStorageMode.Type;
-
 export const AntigravitySettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
@@ -1075,31 +1065,6 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         },
       }),
     ),
-    storageMode: AntigravityStorageMode.pipe(
-      Schema.withDecodingDefault(Effect.succeed("isolated" as const)),
-      Schema.annotateKey({
-        title: "Session storage",
-        description:
-          "Shared mode uses ~/.gemini/antigravity-cli so T3 Code S and official agy CLI share the same sessions.",
-        providerSettingsForm: {
-          control: "select",
-          options: ANTIGRAVITY_STORAGE_MODES,
-          clearWhenEmpty: "omit",
-        },
-      }),
-    ),
-    customDataDir: TrimmedString.pipe(
-      Schema.withDecodingDefault(Effect.succeed("")),
-      Schema.annotateKey({
-        title: "Custom data directory",
-        description: "Path to a custom .gemini or antigravity-cli data directory.",
-        providerSettingsForm: {
-          placeholder: "~/.gemini/antigravity-cli",
-          clearWhenEmpty: "omit",
-          visibleWhen: { field: "storageMode", values: ["custom"] },
-        },
-      }),
-    ),
     binaryPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -1113,17 +1078,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  {
-    order: [
-      "authMethod",
-      "apiKey",
-      "gcpProject",
-      "gcpLocation",
-      "storageMode",
-      "customDataDir",
-      "binaryPath",
-    ],
-  },
+  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 

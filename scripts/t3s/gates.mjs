@@ -235,8 +235,6 @@ const TARGETED_WORKSPACE_TESTS = [
       "src/t3-code-s/ProjectMembership.test.ts",
       "src/cloud/RelayClientLedger.test.ts",
       "src/t3-code-s/codexHistoryMapping.test.ts",
-      "src/t3-code-s/agyHistoryMapping.test.ts",
-      "src/t3-code-s/AntigravityContinuity.test.ts",
       "src/t3-code-s/ThreadPurge.test.ts",
       "src/t3-code-s/NativeDeletionAdapters.test.ts",
     ],

@@ -29,14 +29,6 @@ export const inspectPurge = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "t3s:inspect-purge",
   tag: WS_METHODS.t3CodeSInspectThreadPurge,
 });
-export const migrateAntigravityStore = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "t3s:migrate-agy-store",
-  tag: WS_METHODS.t3CodeSMigrateAntigravityStore,
-});
-export const rollbackAntigravityMigration = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "t3s:rollback-agy-migration",
-  tag: WS_METHODS.t3CodeSRollbackAntigravityMigration,
-});
 
 const available = Atom.family((id: EnvironmentId) =>
   Atom.make(
@@ -67,27 +59,27 @@ export async function refreshThread(thread: ScopedThreadRef) {
   if (response._tag === "Failure") {
     toastManager.add({
       type: "error",
-      title: m(msg("Could not refresh CLI history")),
+      title: m(msg("Could not refresh Codex history")),
       description: String(squashAtomCommandFailure(response)),
     });
     return;
   }
   const result = response.value;
   const skipped = {
-    not_codex: msg("This thread uses an unsupported provider."),
-    no_native_thread: msg("There is no bound CLI session yet."),
+    not_codex: msg("This thread uses another provider."),
+    no_native_thread: msg("There is no bound Codex session yet."),
     running: msg("Try again after this turn ends."),
-    provider_active: msg("An external CLI is still working on this session."),
+    provider_active: msg("Codex is still working on this session."),
     deleted: msg("This thread has been deleted."),
     diverged: msg("No shared history was found. Existing turns were kept."),
   };
   toastManager.add({
     type: result.reason || result.projectConflict ? "warning" : "success",
-    title: result.reason ? m(skipped[result.reason]) : m(msg("CLI history refreshed")),
+    title: result.reason ? m(skipped[result.reason]) : m(msg("Codex history refreshed")),
     description: result.detail
       ? result.detail
       : result.projectConflict
-        ? m(msg("Check the CLI project and workspace folder. The current project was kept."))
+        ? m(msg("Check the Codex project and workspace folder. The current project was kept."))
         : m(msg`Added ${{ count: result.importedTurns }} turns.`),
   });
 }

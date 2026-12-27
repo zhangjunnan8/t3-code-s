@@ -232,12 +232,7 @@ export function newProviderInstance(draft: NewProviderDraft): ProviderInstanceCo
   const { driver, environment = [] } = draft;
   const label = draft.label.trim();
   const accentColor = normalizeProviderAccentColor(draft.accentColor);
-  const config =
-    driver === "codex"
-      ? { ...draft.config, setupMode: "existing" }
-      : driver === "antigravity"
-        ? { storageMode: "shared", ...draft.config }
-        : draft.config;
+  const config = driver === "codex" ? { ...draft.config, setupMode: "existing" } : draft.config;
   return {
     driver,
     enabled: true,

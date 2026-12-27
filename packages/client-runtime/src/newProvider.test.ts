@@ -7,16 +7,21 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  AntigravitySettings,
+  DEFAULT_SERVER_SETTINGS,
+  ServerSettings,
+} from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Schema from "effect/Schema";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
 import { providerClients } from "./providerClients.ts";
 import { withProviderEnabled } from "./providerInstanceSettings.ts";
-import { deriveProviderSettingsFields, readSelectValue } from "./providerSettingsForm.ts";
+import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
 import {
   addProviderTo,
   chooseAcpAgent,
@@ -279,12 +284,12 @@ describe("new provider", () => {
     ).toBe(false);
   });
 
-  it("defaults brand-new Antigravity instances to shared official CLI storage while keeping existing instances isolated", () => {
+  it("keeps Antigravity isolated by default and safely ignores legacy storageMode fields", () => {
     const antigravity = ProviderDriverKind.make("antigravity");
     expect(
       newProviderInstance({
         driver: antigravity,
-        label: "AGY Shared",
+        label: "AGY Default",
         accentColor: "",
         instanceIdOverride: null,
         config: undefined,
@@ -292,31 +297,14 @@ describe("new provider", () => {
     ).toEqual({
       driver: "antigravity",
       enabled: true,
-      displayName: "AGY Shared",
-      config: { storageMode: "shared" },
-    });
-    expect(
-      newProviderInstance({
-        driver: antigravity,
-        label: "AGY Isolated",
-        accentColor: "",
-        instanceIdOverride: null,
-        config: { storageMode: "isolated" },
-      }),
-    ).toEqual({
-      driver: "antigravity",
-      enabled: true,
-      displayName: "AGY Isolated",
-      config: { storageMode: "isolated" },
+      displayName: "AGY Default",
     });
 
-    // Unconfigured built-in Antigravity enabled for the first time gets shared storage.
+    // First-time enabling built-in Antigravity must not inject storageMode: "shared".
     expect(withProviderEnabled({ driver: antigravity }, true)).toEqual({
       driver: "antigravity",
       enabled: true,
-      config: { storageMode: "shared" },
     });
-    // Existing saved Antigravity instance keeps its existing config (decoding to isolated).
     expect(
       withProviderEnabled(
         { driver: antigravity, enabled: false, config: { enabled: false } },
@@ -329,17 +317,46 @@ describe("new provider", () => {
     });
 
     const agyDefinition = providerClients.get(antigravity)!;
-    const isolatedFields = deriveProviderSettingsFields(agyDefinition, {});
-    const storageField = isolatedFields.find((field) => field.key === "storageMode")!;
-    expect(readSelectValue({}, "storageMode", storageField.options)).toBe("isolated");
-    expect(readSelectValue({ storageMode: "shared" }, "storageMode", storageField.options)).toBe(
-      "shared",
-    );
-    expect(isolatedFields.some((field) => field.key === "customDataDir")).toBe(false);
-    expect(
-      deriveProviderSettingsFields(agyDefinition, { storageMode: "custom" }).some(
-        (field) => field.key === "customDataDir",
-      ),
-    ).toBe(true);
+    const fields = deriveProviderSettingsFields(agyDefinition, {});
+    expect(fields.some((field) => field.key === "storageMode")).toBe(false);
+    expect(fields.some((field) => field.key === "customDataDir")).toBe(false);
+
+    const decodeAntigravity = Schema.decodeUnknownSync(AntigravitySettings);
+    const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+    const agyInstanceId = ProviderInstanceId.make("antigravity");
+    for (const legacyMode of ["isolated", "shared", "custom"] as const) {
+      const legacyConfig = {
+        authMethod: "oauth-business",
+        gcpProject: "my-gcp-project",
+        binaryPath: "/usr/local/bin/agy",
+        storageMode: legacyMode,
+        customDataDir: "/tmp/legacy-agy",
+      };
+      const decodedAgy = decodeAntigravity(legacyConfig);
+      expect(decodedAgy.authMethod).toBe("oauth-business");
+      expect(decodedAgy.gcpProject).toBe("my-gcp-project");
+      expect(decodedAgy.binaryPath).toBe("/usr/local/bin/agy");
+      expect("storageMode" in decodedAgy).toBe(false);
+      expect("customDataDir" in decodedAgy).toBe(false);
+
+      const decodedServer = decodeServerSettings({
+        providerInstances: {
+          [agyInstanceId]: {
+            driver: "antigravity",
+            enabled: true,
+            config: legacyConfig,
+          },
+        },
+      });
+      expect(decodedServer.providerInstances[agyInstanceId]?.config).toEqual(legacyConfig);
+      const decodedInstanceConfig = decodeAntigravity(
+        decodedServer.providerInstances[agyInstanceId]?.config,
+      );
+      expect(decodedInstanceConfig.authMethod).toBe("oauth-business");
+      expect(decodedInstanceConfig.gcpProject).toBe("my-gcp-project");
+      expect(decodedInstanceConfig.binaryPath).toBe("/usr/local/bin/agy");
+      expect("storageMode" in decodedInstanceConfig).toBe(false);
+      expect("customDataDir" in decodedInstanceConfig).toBe(false);
+    }
   });
 });

@@ -11,12 +11,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
@@ -45,11 +43,7 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import type { AntigravityStorageLayout } from "../../provider/acp/AntigravityProfilePaths.ts";
-import {
-  antigravitySessionBelongsToOtherWorkspace,
-  detectAntigravityExternalActivity,
-} from "../../provider/acp/AntigravitySessionFiles.ts";
+import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -85,7 +79,6 @@ import {
 import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
-const ANTIGRAVITY_SHARED_IDLE_TIMEOUT_MS = 15_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 // Updates agy sends only once it works on a prompt, unlike session metadata.
 const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
@@ -152,12 +145,8 @@ export interface AntigravityAdapterOptions {
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
-  /** The agent's T3 instance profile root. */
+  /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
-  /** Unified storage layout (`shared` `~/.gemini/antigravity-cli`, `isolated`, or `custom`). */
-  readonly layout?: AntigravityStorageLayout | undefined;
-  /** Optional executable lookup used to detect active `agy 1.6+` shared CLI server turns. */
-  readonly executablePath?: Effect.Effect<string | undefined>;
 }
 
 /**
@@ -201,9 +190,6 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
-  const appDataDirectory = options.layout?.appDataDirectory;
-  const geminiHome = options.layout?.geminiHome ?? profileDirectory;
-  const t3StateDir = options.layout?.t3InstanceStateDirectory ?? profileDirectory;
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -213,10 +199,10 @@ export function makeAntigravityAcpAdapterFlavor(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
       const profileMcpLogFile =
-        t3StateDir === undefined
+        profileDirectory === undefined
           ? undefined
           : options.path.join(
-              t3StateDir,
+              profileDirectory,
               "antigravity-acp",
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
@@ -301,11 +287,11 @@ export function makeAntigravityAcpAdapterFlavor(
                 yield* Deferred.succeed(dispatched, undefined);
                 return undefined;
               }
-              if (!profileMcpChecked && geminiHome !== undefined) {
+              if (!profileMcpChecked) {
                 const stopped = yield* Deferred.make<void>();
                 stopProfileMcpWait = stopped;
                 const ready = yield* waitForAntigravityProfileMcpServers(
-                  geminiHome,
+                  profileDirectory,
                   profileMcpLogFile,
                 ).pipe(
                   Effect.provideService(FileSystem.FileSystem, options.fileSystem),
@@ -376,7 +362,6 @@ export function makeAntigravityAcpAdapterFlavor(
               profileDirectory !== undefined &&
               (yield* antigravitySessionBelongsToOtherWorkspace({
                 profileDirectory,
-                appDataDirectory,
                 sessionId: resumeSessionId,
                 cwd: input.cwd,
               }).pipe(
@@ -390,35 +375,6 @@ export function makeAntigravityAcpAdapterFlavor(
                 method: "session/resume",
                 errorMessage: "The Antigravity session belongs to another workspace.",
               });
-            }
-            if (
-              resumeSessionId !== undefined &&
-              profileDirectory !== undefined &&
-              options.layout !== undefined &&
-              !options.layout.managesProfileConfig
-            ) {
-              const executablePath = options.executablePath
-                ? yield* options.executablePath
-                : undefined;
-              const activity = yield* Effect.promise(() =>
-                detectAntigravityExternalActivity({
-                  profileDirectory,
-                  appDataDirectory,
-                  sessionId: resumeSessionId,
-                  executablePath,
-                  environment: options.environment,
-                  cwd: input.cwd,
-                }),
-              );
-              if (activity.active) {
-                const detail =
-                  activity.detail ??
-                  "This session is currently active in the official Antigravity CLI. Wait for the terminal turn to finish before continuing in T3 Code S.";
-                return yield* new EffectAcpErrors.AcpTransportError({
-                  detail,
-                  cause: new AntigravityExternalCliBusyError({ detail }),
-                });
-              }
             }
             return yield* runtime.start();
           },
@@ -464,10 +420,7 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     // Loading history replays tool calls; resume avoids replay.
     preferResumeSession: true,
-    idleTimeoutMs:
-      options.layout !== undefined && !options.layout.managesProfileConfig
-        ? ANTIGRAVITY_SHARED_IDLE_TIMEOUT_MS
-        : ANTIGRAVITY_IDLE_TIMEOUT_MS,
+    idleTimeoutMs: ANTIGRAVITY_IDLE_TIMEOUT_MS,
     // agy auto-resumes interrupted sessions during startup before session/resume attaches T3 MCP;
     // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
     cancelResumedSessionBeforeRestartContinuation: true,
@@ -548,7 +501,7 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, appDataDirectory),
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,
@@ -558,7 +511,6 @@ export function makeAntigravityAcpAdapterFlavor(
           }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
-              appDataDirectory,
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
@@ -567,17 +519,12 @@ export function makeAntigravityAcpAdapterFlavor(
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({
-              profileDirectory,
-              appDataDirectory,
-              rootSessionId: sessionId,
-            }),
+            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
           readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
             function* ({ sessionId, ...input }) {
               const transcript = yield* readAntigravitySubagentTranscript({
                 ...input,
                 profileDirectory,
-                appDataDirectory,
                 rootSessionId: sessionId,
               });
               if (!transcript.model || !options.models) return transcript;
@@ -594,43 +541,18 @@ export function makeAntigravityAcpAdapterFlavor(
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
               profileDirectory,
-              appDataDirectory,
               sessionId,
             }),
           readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
             readAntigravityPromptBackgroundActivity({
               profileDirectory,
-              appDataDirectory,
               rootSessionId: sessionId,
               agentStartedAt,
             }),
           executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, appDataDirectory, sessionId }),
+            readAntigravityExecutedModel({ profileDirectory, sessionId }),
         }),
   };
-}
-
-class AntigravityExternalCliBusyError extends Schema.TaggedError<AntigravityExternalCliBusyError>()(
-  "AntigravityExternalCliBusyError",
-  { detail: Schema.String },
-) {
-  override get message(): string {
-    return this.detail;
-  }
-}
-
-const isAntigravityExternalCliBusyError = Schema.is(AntigravityExternalCliBusyError);
-
-function findExternalCliBusyCause(
-  cause: unknown,
-  depth = 0,
-): AntigravityExternalCliBusyError | null {
-  if (depth > 8 || cause === null || cause === undefined) return null;
-  if (isAntigravityExternalCliBusyError(cause)) return cause;
-  if (typeof cause === "object" && "cause" in cause) {
-    return findExternalCliBusyCause((cause as { readonly cause?: unknown }).cause, depth + 1);
-  }
-  return null;
 }
 
 export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(function* (
@@ -642,7 +564,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
   };
-  const baseAdapter = yield* makeAcpAdapter({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
@@ -652,27 +574,4 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
       ? {}
       : { continuationRequests: options.continuationRequests }),
   });
-  return {
-    ...baseAdapter,
-    openSession: (sessionInput) =>
-      baseAdapter.openSession(sessionInput).pipe(
-        Effect.map((session) => ({
-          ...session,
-          resumeThread: (resumeInput) =>
-            session.resumeThread(resumeInput).pipe(
-              Effect.mapError((error) => {
-                const busy = findExternalCliBusyCause(error);
-                return busy !== null
-                  ? new ProviderAdapter.ProviderAdapterThreadInUseError({
-                      driver: session.driver,
-                      providerThreadId: resumeInput.providerThread.id,
-                      detail: busy.message,
-                      cause: busy,
-                    })
-                  : error;
-              }),
-            ),
-        })),
-      ),
-  } satisfies typeof baseAdapter;
 });

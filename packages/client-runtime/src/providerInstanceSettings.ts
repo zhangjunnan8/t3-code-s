@@ -411,19 +411,10 @@ export function withProviderEnabled(
     config !== null &&
     "enabled" in config &&
     config.enabled === false;
-  const firstTimeAntigravity =
-    enabled &&
-    instance.driver === "antigravity" &&
-    instance.enabled === undefined &&
-    config === undefined;
   return {
     ...instance,
     enabled,
-    ...(firstTimeAntigravity
-      ? { config: { storageMode: "shared" } }
-      : enabled && configOff
-        ? { config: { ...config, enabled: true } }
-        : {}),
+    ...(enabled && configOff ? { config: { ...config, enabled: true } } : {}),
   };
 }
 

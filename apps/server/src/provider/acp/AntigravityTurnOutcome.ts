@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath, resolveAntigravityStoreBase } from "./AntigravityProfilePaths.ts";
+import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
 const USER_INPUT_STEP_TYPE = 14;
@@ -462,23 +462,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
-  appDataDirectory?: string,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
-  let segments: ReadonlyArray<string> = [...conversationSegments, `${sessionId}.db`];
+  const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
     try: async () => {
-      const storeBase = await resolveAntigravityStoreBase({
-        profileDirectory,
-        appDataDirectory,
-      });
-      if (storeBase === undefined) return undefined;
-      const root = storeBase.root;
-      const convDirSegments = [...storeBase.prefix, "conversations"];
-      segments = [...convDirSegments, `${sessionId}.db`];
-      if ((await antigravityManagedPath(root, convDirSegments, "directory")) === undefined) {
+      const root = await antigravityProfileRoot(profileDirectory);
+      if (root === undefined) return undefined;
+      if ((await antigravityManagedPath(root, conversationSegments, "directory")) === undefined) {
         return undefined;
       }
       const database = await antigravityManagedPath(root, segments, "file");

@@ -188,21 +188,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Google account", msg("Google account")],
   ["Gemini API key", msg("Gemini API key")],
   ["Local command", msg("Local command")],
-  ["Session storage", msg("Session storage")],
-  [
-    "Shared mode uses ~/.gemini/antigravity-cli so T3 Code S and official agy CLI share the same sessions.",
-    msg(
-      "Shared mode uses ~/.gemini/antigravity-cli so T3 Code S and official agy CLI share the same sessions.",
-    ),
-  ],
-  ["Isolated T3 directory", msg("Isolated T3 directory")],
-  ["Official AGY CLI directory (recommended)", msg("Official AGY CLI directory (recommended)")],
-  ["Custom directory", msg("Custom directory")],
-  ["Custom data directory", msg("Custom data directory")],
-  [
-    "Path to a custom .gemini or antigravity-cli data directory.",
-    msg("Path to a custom .gemini or antigravity-cli data directory."),
-  ],
 ]);
 
 /** The translated copy of a label, description or placeholder a provider package authored. */

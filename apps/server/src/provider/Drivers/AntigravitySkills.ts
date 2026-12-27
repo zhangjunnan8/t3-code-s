@@ -291,7 +291,6 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
-  readonly appDataDirectory?: string | undefined;
   /** Whether this agy expands a leading `~` in the user's skills.json (1.5.30+). */
   readonly expandsHome: boolean;
 }): Effect.fn.Return<
@@ -610,11 +609,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
   // wins, and optional: one it cannot read, or a budget already spent, keeps the skills found so far.
   yield* scanDirectory(
-    path.join(
-      input.appDataDirectory ?? path.join(input.profileDirectory, "antigravity-acp"),
-      "builtin",
-      "skills",
-    ),
+    path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills"),
     ANTIGRAVITY_BUILTIN_SKILL_SCOPE,
     "directory",
   ).pipe(Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }));

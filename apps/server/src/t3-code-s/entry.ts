@@ -7,9 +7,7 @@ import {
   T3CodeSPurgeError,
   T3CodeSSyncError,
   type T3CodeSInspectThreadPurgeInput,
-  type T3CodeSMigrateAntigravityStoreInput,
   type T3CodeSPurgeThreadInput,
-  type T3CodeSRollbackAntigravityMigrationInput,
   type T3CodeSSyncThreadInput,
   type T3CodeSSyncThreadsInput,
   WS_METHODS,
@@ -17,7 +15,6 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import * as AntigravityMigration from "./AntigravityMigration.ts";
 import * as HistorySync from "./HistorySync.ts";
 import * as ThreadPurge from "./ThreadPurge.ts";
 
@@ -27,9 +24,6 @@ const UNAVAILABLE = "This server was built without T3 Code S session tools.";
 export const makeWsHandlers = Effect.gen(function* () {
   const sync = yield* Effect.serviceOption(HistorySync.T3CodeSHistorySync);
   const purge = yield* Effect.serviceOption(ThreadPurge.T3CodeSThreadPurge);
-  const agyMigration = yield* Effect.serviceOption(
-    AntigravityMigration.T3CodeSAntigravityMigration,
-  );
   return {
     [WS_METHODS.t3CodeSSyncThread]: (input: T3CodeSSyncThreadInput) =>
       Option.isSome(sync)
@@ -59,16 +53,6 @@ export const makeWsHandlers = Effect.gen(function* () {
               detail: UNAVAILABLE,
             }),
           ),
-    [WS_METHODS.t3CodeSMigrateAntigravityStore]: (input: T3CodeSMigrateAntigravityStoreInput) =>
-      Option.isSome(agyMigration)
-        ? agyMigration.value.migrateStore(input)
-        : Effect.fail(new T3CodeSSyncError({ detail: UNAVAILABLE })),
-    [WS_METHODS.t3CodeSRollbackAntigravityMigration]: (
-      input: T3CodeSRollbackAntigravityMigrationInput,
-    ) =>
-      Option.isSome(agyMigration)
-        ? agyMigration.value.rollbackMigration(input)
-        : Effect.fail(new T3CodeSSyncError({ detail: UNAVAILABLE })),
   } as const;
 });
 

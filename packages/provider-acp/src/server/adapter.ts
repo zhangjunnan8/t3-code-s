@@ -2636,26 +2636,6 @@ interface SnapshotMessageState {
   readonly reasoningIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>;
   /** Uncut text of user messages whose display cut may have split T3's instructions. */
   readonly uncutUserText: Map<string, UncutUserText>;
-  /** Text-only user content without attachment placeholder labels so attachment turns align cleanly. */
-  readonly userTextOnly: Map<string, { shown: string; uncut: UncutUserText | undefined }>;
-  /** Display labels for non-text content blocks (images, audio, embedded resources) on loaded user messages. */
-  readonly userAttachmentLabels: Map<string, Array<string>>;
-  /** Terminalized historical tool calls observed during `session/load` replay (never re-executed). */
-  readonly toolCalls: Map<
-    string,
-    {
-      readonly toolCallId: string;
-      readonly title: string;
-      readonly toolKind: string | undefined;
-      readonly status: "completed" | "failed";
-      readonly detail: string | undefined;
-    }
-  >;
-  /** Ordered sequence of loaded message keys and historical tool calls for structured turn reconstruction. */
-  readonly timeline: Array<
-    | { readonly kind: "message"; readonly key: string }
-    | { readonly kind: "tool_call"; readonly toolCallId: string }
-  >;
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
   loadingIndex: number;
@@ -2698,10 +2678,6 @@ const emptySnapshotState = (): SnapshotMessageState => ({
   messages: new Map(),
   reasoningIds: new Set(),
   uncutUserText: new Map(),
-  userTextOnly: new Map(),
-  userAttachmentLabels: new Map(),
-  toolCalls: new Map(),
-  timeline: [],
   loadingRole: null,
   loadingMessageId: null,
   loadingIndex: 0,
@@ -3124,8 +3100,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<boolean>();
         const activeSessionId = yield* Ref.make<string | null>(null);
-        // Sessions opened via `session/resume` (such as Antigravity) still need `session/load` on snapshot reads.
-        const snapshotNeedsLoadSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
         const resumedSessionAwaitingFirstPrompt = yield* Ref.make<string | null>(null);
         // Reported through hasPendingBackgroundWorkForThread so the run keeps ingesting their replies.
@@ -7368,11 +7342,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.fnUntraced(function* (
             notification: EffectAcpSchema.SessionNotification,
             role: "user" | "assistant" | "thought",
-            blocks: ReadonlyArray<{
-              readonly display: string;
-              readonly uncut: string;
-              readonly isText?: boolean;
-            }>,
+            blocks: ReadonlyArray<{ readonly display: string; readonly uncut: string }>,
             replace = false,
           ) {
             const text = blocks.map((block) => block.display).join("\n");
@@ -7402,10 +7372,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const messageId = providerMessageId(nativeItemId);
               const key = String(messageId);
               const previous = current.messages.get(key);
-              if (previous === undefined) {
-                current.order.push(key);
-                current.timeline.push({ kind: "message", key });
-              }
+              if (previous === undefined) current.order.push(key);
               if (role === "user") {
                 const uncutBefore = replace ? undefined : current.uncutUserText.get(key);
                 const shownBefore = replace ? "" : (previous?.text ?? "");
@@ -7427,46 +7394,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   current.uncutUserText.set(key, uncut);
                 } else {
                   current.uncutUserText.delete(key);
-                }
-
-                const textBlocks = blocks.filter((block) => block.isText !== false);
-                const attachmentBlocks = blocks.filter((block) => block.isText === false);
-                if (replace) {
-                  current.userTextOnly.delete(key);
-                  current.userAttachmentLabels.delete(key);
-                }
-                if (textBlocks.length > 0) {
-                  const textShown = textBlocks.map((block) => block.display).join("\n");
-                  const textUncut = textBlocks.map((block) => block.uncut).join("\n");
-                  const prevOnly = current.userTextOnly.get(key);
-                  const prevShown = prevOnly?.shown ?? "";
-                  const onlyParts = textBlocks.flatMap((block, index) => [
-                    ...(index === 0 ? [] : [[1, 1] as const]),
-                    [block.display.length, block.uncut.length] as const,
-                  ]);
-                  const nextShown = `${prevShown}${textShown}`;
-                  const nextUncut: UncutUserText | undefined =
-                    prevOnly?.uncut !== undefined || textUncut.length > textShown.length
-                      ? {
-                          text: `${prevOnly?.uncut?.text ?? prevShown}${textUncut}`,
-                          parts: [
-                            ...(prevOnly?.uncut?.parts ?? [[prevShown.length, prevShown.length]]),
-                            ...onlyParts,
-                          ],
-                        }
-                      : undefined;
-                  current.userTextOnly.set(key, {
-                    shown: nextShown,
-                    uncut:
-                      nextUncut !== undefined && mayContainT3PromptInstructions(nextUncut.text)
-                        ? nextUncut
-                        : undefined,
-                  });
-                }
-                if (attachmentBlocks.length > 0) {
-                  const labels = current.userAttachmentLabels.get(key) ?? [];
-                  for (const block of attachmentBlocks) labels.push(block.display);
-                  current.userAttachmentLabels.set(key, labels);
                 }
               }
               current.messages.set(key, {
@@ -7945,7 +7872,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 {
                   display: text,
                   uncut: update.content.type === "text" ? update.content.text : text,
-                  isText: update.content.type === "text",
                 },
               ],
             );
@@ -7959,13 +7885,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const display = acpContentBlockDisplayText(content);
               return display === undefined
                 ? []
-                : [
-                    {
-                      display,
-                      uncut: content.type === "text" ? content.text : display,
-                      isText: content.type === "text",
-                    },
-                  ];
+                : [{ display, uncut: content.type === "text" ? content.text : display }];
             });
             yield* appendLoadedHistory(
               notification,
@@ -7984,31 +7904,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "plan_update" ||
             update.sessionUpdate === "plan_removed"
           ) {
-            const parsedEvents =
-              update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update"
-                ? parseSessionUpdateEvent(notification).events
-                : [];
-            yield* Ref.update(snapshot, (current) => {
-              for (const event of parsedEvents) {
-                if (event._tag !== "ToolCallUpdated") continue;
-                const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-                if (!current.toolCalls.has(toolCall.toolCallId)) {
-                  current.timeline.push({ kind: "tool_call", toolCallId: toolCall.toolCallId });
-                }
-                current.toolCalls.set(toolCall.toolCallId, {
-                  toolCallId: toolCall.toolCallId,
-                  title: toolCall.title?.trim() || toolCall.toolCallId,
-                  toolKind: toolCall.kind,
-                  status: toolCall.status === "failed" ? "failed" : "completed",
-                  detail: toolCall.detail,
-                });
-              }
-              return {
-                ...current,
-                loadingRole: null,
-                loadingMessageId: null,
-              };
-            });
+            yield* Ref.update(snapshot, (current) => ({
+              ...current,
+              loadingRole: null,
+              loadingMessageId: null,
+            }));
           }
         });
 
@@ -8098,12 +7998,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             }
             yield* publishProviderThreadState(notification.sessionId, context);
-            return;
-          }
-          // Agents such as Antigravity replay `session/load` chunks without `_meta.isReplay`;
-          // never treat active `session/load` replay as a post-settle continuation wake.
-          if (context === null && (yield* Ref.get(loadingSessionId)) === notification.sessionId) {
-            yield* recordLoadedHistory(notification);
             return;
           }
           if (yield* followNativeChild(notification, context)) return;
@@ -10046,13 +9940,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
-            yield* Ref.set(
-              snapshotNeedsLoadSessionId,
-              candidate.resumedWithoutHistoryReplay === true &&
-                candidate.initializeResult.agentCapabilities?.loadSession === true
-                ? candidate.sessionId
-                : null,
-            );
             yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
@@ -10132,13 +10019,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         }
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(
-          snapshotNeedsLoadSessionId,
-          started.resumedWithoutHistoryReplay === true &&
-            started.initializeResult.agentCapabilities?.loadSession === true
-            ? started.sessionId
-            : null,
-        );
-        yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,
           Result.isSuccess(initialStart) &&
             input.initialNativeThreadId !== undefined &&
@@ -10200,10 +10080,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const activatedSession = usedResume
               ? yield* runtime.resumeSession(sessionId, activationOptions)
               : yield* runtime.loadSession(sessionId, activationOptions);
-            yield* Ref.set(
-              snapshotNeedsLoadSessionId,
-              usedResume && canLoadSession ? activatedSession.sessionId : null,
-            );
             yield* Ref.set(
               resumedSessionAwaitingFirstPrompt,
               usedResume ? activatedSession.sessionId : null,
@@ -11853,7 +11729,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           yield* Ref.set(runtimeRestartRequired, false);
           yield* Ref.set(activeSessionId, null);
-          yield* Ref.set(snapshotNeedsLoadSessionId, null);
           yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
           yield* Ref.set(activeSessionSetup, null);
           yield* resetPublishedCatalogKey;
@@ -13875,10 +13750,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     snapshotInput.providerThread.appThreadId,
                   ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
                   const sessionId = yield* nativeThreadId(driver, snapshotInput.providerThread);
-                  if (
-                    (yield* Ref.get(activeSessionId)) !== sessionId ||
-                    (yield* Ref.get(snapshotNeedsLoadSessionId)) === sessionId
-                  ) {
+                  if ((yield* Ref.get(activeSessionId)) !== sessionId) {
                     if (!capabilities.threads.canReadThreadSnapshot) {
                       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                         driver,
@@ -13901,12 +13773,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ),
                     );
                     yield* Ref.set(activeSessionId, activated.sessionId);
-                    yield* Ref.set(snapshotNeedsLoadSessionId, null);
                     yield* Ref.set(loadingSessionId, null);
                     yield* setActiveSessionSetup(activated);
                     yield* Ref.set(activeSelection, null);
                     yield* Ref.set(activeInteractionMode, null);
-                    yield* runtime.drainEvents;
                   }
                   const state = yield* Ref.get(snapshot);
                   const messages = state.order.flatMap((key) => {
@@ -13924,66 +13794,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ? []
                       : [normalized];
                   });
-                  type LoadedTimelineItem =
-                    | {
-                        readonly kind: "tool_call";
-                        readonly toolCallId: string;
-                        readonly title: string;
-                        readonly toolKind: string | undefined;
-                        readonly status: "completed" | "failed";
-                        readonly detail: string | undefined;
-                      }
-                    | {
-                        readonly kind: "message";
-                        readonly id: string;
-                        readonly role: "user" | "assistant" | "system" | "thought";
-                        readonly text: string;
-                        readonly cleanUserText: string;
-                        readonly attachmentLabels: ReadonlyArray<string>;
-                      };
-                  const loadedTimeline = state.timeline.flatMap(
-                    (entry): ReadonlyArray<LoadedTimelineItem> => {
-                      if (entry.kind === "tool_call") {
-                        const toolCall = state.toolCalls.get(entry.toolCallId);
-                        return toolCall === undefined
-                          ? []
-                          : [{ kind: "tool_call" as const, ...toolCall }];
-                      }
-                      const message = state.messages.get(entry.key);
-                      if (message === undefined) return [];
-                      const fullText =
-                        message.role === "user"
-                          ? unwrapLoadedUserText(message.text, state.uncutUserText.get(entry.key))
-                          : message.text;
-                      const textOnlyEntry = state.userTextOnly.get(entry.key);
-                      const cleanUserText =
-                        message.role === "user"
-                          ? textOnlyEntry !== undefined
-                            ? unwrapLoadedUserText(textOnlyEntry.shown, textOnlyEntry.uncut)
-                            : fullText
-                          : fullText;
-                      const attachmentLabels = state.userAttachmentLabels.get(entry.key) ?? [];
-                      if (
-                        fullText.trim().length === 0 &&
-                        cleanUserText.trim().length === 0 &&
-                        attachmentLabels.length === 0
-                      ) {
-                        return [];
-                      }
-                      return [
-                        {
-                          kind: "message" as const,
-                          id: String(message.id),
-                          role: state.reasoningIds.has(message.id)
-                            ? ("thought" as const)
-                            : message.role,
-                          text: fullText,
-                          cleanUserText,
-                          attachmentLabels,
-                        },
-                      ];
-                    },
-                  );
                   const now = yield* DateTime.now;
                   return {
                     providerThread: {
@@ -13996,7 +13806,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     messages,
                     reasoningMessageIds: [...state.reasoningIds],
                     runtimeRequests: [],
-                    providerPayload: { protocol: ACP_PROTOCOL, sessionId, loadedTimeline },
+                    providerPayload: { protocol: ACP_PROTOCOL, sessionId },
                   };
                 }),
               );
@@ -14112,7 +13922,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* readSessionTerminalEnvironment(forkInput.targetThreadId),
                   );
                   yield* Ref.set(activeSessionId, forked.sessionId);
-                  yield* Ref.set(snapshotNeedsLoadSessionId, null);
                   yield* setActiveSessionSetup(forked);
                   yield* Ref.set(activeSelection, null);
                   yield* Ref.set(activeInteractionMode, null);

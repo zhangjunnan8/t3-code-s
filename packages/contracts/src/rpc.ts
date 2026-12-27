@@ -546,9 +546,7 @@ import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import {
   T3_CODE_S_WS_METHODS,
   WsT3CodeSInspectThreadPurgeRpc,
-  WsT3CodeSMigrateAntigravityStoreRpc,
   WsT3CodeSPurgeThreadRpc,
-  WsT3CodeSRollbackAntigravityMigrationRpc,
   WsT3CodeSSyncThreadRpc,
   WsT3CodeSSyncThreadsRpc,
 } from "./t3-code-s.ts";
@@ -3103,8 +3101,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsT3CodeSSyncThreadsRpc,
   WsT3CodeSPurgeThreadRpc,
   WsT3CodeSInspectThreadPurgeRpc,
-  WsT3CodeSMigrateAntigravityStoreRpc,
-  WsT3CodeSRollbackAntigravityMigrationRpc,
 ).middleware(RpcScopeAuthorization);
 
 export * from "./t3-code-s.ts";
