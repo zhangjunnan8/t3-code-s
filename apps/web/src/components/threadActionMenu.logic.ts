@@ -486,6 +486,15 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
+      ...(state.supports.t3CodeSSessions
+        ? [
+            {
+              id: "sync-codex" as const,
+              label: resolve(msg("Refresh Codex history")),
+              disabled: state.isRunning,
+            },
+          ]
+        : []),
       ...submenuOrSingle(
         {
           id: "organize",
@@ -527,11 +536,23 @@ export function buildSidebarThreadMenuItems(
       },
       {
         id: "delete",
-        label: state.confirmsDelete
-          ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
-          : resolve(msg({ context: "verb, delete the thread" })`Delete`),
+        label: state.supports.t3CodeSSessions
+          ? resolve(msg("Delete from T3"))
+          : state.confirmsDelete
+            ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
+            : resolve(msg({ context: "verb, delete the thread" })`Delete`),
         destructive: true,
       },
+      ...(state.supports.t3CodeSSessions
+        ? [
+            {
+              id: "purge-native" as const,
+              label: resolve(msg("Delete from T3 and CLI…")),
+              destructive: true,
+              disabled: state.isRunning,
+            },
+          ]
+        : []),
     ],
   ]);
   const items = withShortcutDetails(groupedItems, state.shortcutLabel);

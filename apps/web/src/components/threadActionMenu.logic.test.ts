@@ -114,4 +114,92 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
+
+  it("renders T3 Code S session refresh and dual delete entries as text-only sidebar items", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      confirmsDelete: true,
+      supports: {
+        ...baseState.supports,
+        t3CodeSSessions: true,
+      },
+    });
+    expect(items.map((item) => item.id)).toEqual([
+      "pin",
+      "snooze",
+      "settle",
+      "mark-unread",
+      "rename",
+      "regenerate-title",
+      "sync-codex",
+      "copy-thread",
+      "copy",
+      "archive",
+      "delete",
+      "purge-native",
+    ]);
+    expect(items.find((item) => item.id === "sync-codex")?.label).toBe("Refresh Codex history");
+    expect(items.find((item) => item.id === "delete")?.label).toBe("Delete from T3");
+    expect(items.find((item) => item.id === "delete")?.destructive).toBe(true);
+    expect(items.find((item) => item.id === "purge-native")?.label).toBe("Delete from T3 and CLI…");
+    expect(items.find((item) => item.id === "purge-native")?.destructive).toBe(true);
+    const hasIcon = (list: ReadonlyArray<ContextMenuItem>): boolean =>
+      list.some((item) => item.icon !== undefined || hasIcon(item.children ?? []));
+    expect(hasIcon(items)).toBe(false);
+  });
+
+  it("disables sync-codex, purge-native and archive while running, keeping T3-only delete enabled", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      isRunning: true,
+      confirmsDelete: true,
+      supports: {
+        ...baseState.supports,
+        t3CodeSSessions: true,
+      },
+    });
+    expect(items.find((item) => item.id === "sync-codex")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "purge-native")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "delete")?.disabled).toBeUndefined();
+  });
+
+  it("disables sync-codex, delete and purge-native for read-only triage clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      confirmsDelete: true,
+      supports: {
+        ...baseState.supports,
+        t3CodeSSessions: true,
+      },
+    });
+    expect(items.find((item) => item.id === "sync-codex")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "delete")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "purge-native")?.disabled).toBe(true);
+  });
+
+  it("falls back to single Delete / Delete… when t3CodeSSessions is unsupported", () => {
+    const withConfirm = buildSidebarThreadMenuItems({
+      ...baseState,
+      confirmsDelete: true,
+      supports: {
+        ...baseState.supports,
+        t3CodeSSessions: false,
+      },
+    });
+    const withoutConfirm = buildSidebarThreadMenuItems({
+      ...baseState,
+      confirmsDelete: false,
+      supports: {
+        ...baseState.supports,
+        t3CodeSSessions: false,
+      },
+    });
+    expect(withConfirm.find((item) => item.id === "sync-codex")).toBeUndefined();
+    expect(withConfirm.find((item) => item.id === "purge-native")).toBeUndefined();
+    expect(withConfirm.find((item) => item.id === "delete")?.label).toBe("Delete…");
+    expect(withoutConfirm.find((item) => item.id === "delete")?.label).toBe("Delete");
+  });
 });
